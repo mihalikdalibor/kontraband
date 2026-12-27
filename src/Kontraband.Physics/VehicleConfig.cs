@@ -1,0 +1,341 @@
+namespace Kontraband.Physics;
+
+public sealed class VehicleConfig
+{
+    // Najdlhší krok Vehicle.Step.
+    private const double MaxStep = 0.002;
+
+    public double MassKerb { get; }
+    public double MassDriver { get; }
+    public double MassCargo { get; }
+
+    public double BodyFrontShare { get; }
+    public double BodyCgHeight { get; }
+    public double BodyWheelbase { get; }
+    public double BodyTrackFront { get; }
+    public double BodyTrackRear { get; }
+    public double BodyInertiaRoll { get; }
+    public double BodyInertiaPitch { get; }
+    public double BodyInertiaYaw { get; }
+
+    public double AeroCd { get; }
+    public double AeroArea { get; }
+    public double AeroAirDensity { get; }
+
+    public double WheelUnsprungFront { get; }
+    public double WheelUnsprungRear { get; }
+    public double WheelInertia { get; }
+
+    public double SuspSpringFront { get; }
+    public double SuspSpringRear { get; }
+    public double SuspBumpFront { get; }
+    public double SuspBumpRear { get; }
+    public double SuspReboundFront { get; }
+    public double SuspReboundRear { get; }
+    public double SuspAntiRollFront { get; }
+    public double SuspAntiRollRear { get; }
+    public double SuspTravelBump { get; }
+    public double SuspTravelRebound { get; }
+    public double SuspStopStiffness { get; }
+    public double SuspStopDamping { get; }
+
+    public double TyreRadius { get; }
+    public double TyreVerticalStiffness { get; }
+    public double TyreVerticalDamping { get; }
+    public double TyreFriction { get; }
+    public double TyreFrictionLoadSensitivity { get; }
+    public double TyreSlideRatio { get; }
+    public double TyreSlideSpeed { get; }
+    public double TyreLongitudinalStiffness { get; }
+    public double TyreCorneringStiffness { get; }
+    public double TyreStiffnessLoadExponent { get; }
+    public double TyreReferenceLoad { get; }
+    public double TyreRelaxationLongitudinal { get; }
+    public double TyreRelaxationLateral { get; }
+    public double TyreLowSpeedDamping { get; }
+    public double TyreLowSpeedLimit { get; }
+    public double TyreRollingResistance { get; }
+
+    public double BrakeFrontMax { get; }
+    public double BrakeRearRatio { get; }
+    public double BrakeRearKnee { get; }
+    public double BrakeRearKneeSlope { get; }
+    public double BrakeHandbrakeMax { get; }
+
+    public double AbsEnabled { get; }
+    public double AbsSlipRelease { get; }
+    public double AbsSlipApply { get; }
+    public double AbsReleaseRate { get; }
+    public double AbsApplyRate { get; }
+
+    public double SteerMaxAngle { get; }
+
+    public double EngineInertia { get; }
+    public double EngineFrictionBase { get; }
+    public double EngineFrictionPerKrpm { get; }
+    public double EngineIdleRpm { get; }
+    public double EngineLimiterRpm { get; }
+    public double EngineStallRpm { get; }
+    public double EngineStarterTorque { get; }
+
+    public double ClutchMaxTorque { get; }
+    public double ClutchEngageTime { get; }
+    public double ClutchReleaseTime { get; }
+    public double ClutchBiteRpm { get; }
+    public double ClutchLaunchRpmSpan { get; }
+
+    public double GearboxShiftTime { get; }
+    public double GearboxEfficiency { get; }
+    public double GearboxRatio1 { get; }
+    public double GearboxRatio2 { get; }
+    public double GearboxRatio3 { get; }
+    public double GearboxRatio4 { get; }
+    public double GearboxRatio5 { get; }
+    public double GearboxRatioReverse { get; }
+    public double GearboxFinalDrive { get; }
+
+    public double DriveShareFL { get; }
+    public double DriveShareFR { get; }
+    public double DriveShareRL { get; }
+    public double DriveShareRR { get; }
+
+    public IReadOnlyList<(double X, double Y)> EngineTorque { get; }
+
+    public double Mass => MassKerb + MassDriver + MassCargo;
+
+    public double SprungMass => Mass - 2 * (WheelUnsprungFront + WheelUnsprungRear);
+
+    public double A => (1 - BodyFrontShare) * BodyWheelbase;
+
+    public double B => BodyFrontShare * BodyWheelbase;
+
+    private VehicleConfig(ParamSet p)
+    {
+        MassKerb = p["mass.kerb"];
+        MassDriver = p["mass.driver"];
+        MassCargo = p["mass.cargo"];
+
+        BodyFrontShare = p["body.frontShare"];
+        BodyCgHeight = p["body.cgHeight"];
+        BodyWheelbase = p["body.wheelbase"];
+        BodyTrackFront = p["body.trackFront"];
+        BodyTrackRear = p["body.trackRear"];
+        BodyInertiaRoll = p["body.inertiaRoll"];
+        BodyInertiaPitch = p["body.inertiaPitch"];
+        BodyInertiaYaw = p["body.inertiaYaw"];
+
+        AeroCd = p["aero.cd"];
+        AeroArea = p["aero.area"];
+        AeroAirDensity = p["aero.airDensity"];
+
+        WheelUnsprungFront = p["wheel.unsprungFront"];
+        WheelUnsprungRear = p["wheel.unsprungRear"];
+        WheelInertia = p["wheel.inertia"];
+
+        SuspSpringFront = p["susp.springFront"];
+        SuspSpringRear = p["susp.springRear"];
+        SuspBumpFront = p["susp.bumpFront"];
+        SuspBumpRear = p["susp.bumpRear"];
+        SuspReboundFront = p["susp.reboundFront"];
+        SuspReboundRear = p["susp.reboundRear"];
+        SuspAntiRollFront = p["susp.antiRollFront"];
+        SuspAntiRollRear = p["susp.antiRollRear"];
+        SuspTravelBump = p["susp.travelBump"];
+        SuspTravelRebound = p["susp.travelRebound"];
+        SuspStopStiffness = p["susp.stopStiffness"];
+        SuspStopDamping = p["susp.stopDamping"];
+
+        TyreRadius = p["tyre.radius"];
+        TyreVerticalStiffness = p["tyre.verticalStiffness"];
+        TyreVerticalDamping = p["tyre.verticalDamping"];
+        TyreFriction = p["tyre.friction"];
+        TyreFrictionLoadSensitivity = p["tyre.frictionLoadSensitivity"];
+        TyreSlideRatio = p["tyre.slideRatio"];
+        TyreSlideSpeed = p["tyre.slideSpeed"];
+        TyreLongitudinalStiffness = p["tyre.longitudinalStiffness"];
+        TyreCorneringStiffness = p["tyre.corneringStiffness"];
+        TyreStiffnessLoadExponent = p["tyre.stiffnessLoadExponent"];
+        TyreReferenceLoad = p["tyre.referenceLoad"];
+        TyreRelaxationLongitudinal = p["tyre.relaxationLongitudinal"];
+        TyreRelaxationLateral = p["tyre.relaxationLateral"];
+        TyreLowSpeedDamping = p["tyre.lowSpeedDamping"];
+        TyreLowSpeedLimit = p["tyre.lowSpeedLimit"];
+        TyreRollingResistance = p["tyre.rollingResistance"];
+
+        BrakeFrontMax = p["brake.frontMax"];
+        BrakeRearRatio = p["brake.rearRatio"];
+        BrakeRearKnee = p["brake.rearKnee"];
+        BrakeRearKneeSlope = p["brake.rearKneeSlope"];
+        BrakeHandbrakeMax = p["brake.handbrakeMax"];
+
+        AbsEnabled = p["abs.enabled"];
+        AbsSlipRelease = p["abs.slipRelease"];
+        AbsSlipApply = p["abs.slipApply"];
+        AbsReleaseRate = p["abs.releaseRate"];
+        AbsApplyRate = p["abs.applyRate"];
+
+        SteerMaxAngle = p["steer.maxAngle"];
+
+        EngineInertia = p["engine.inertia"];
+        EngineFrictionBase = p["engine.frictionBase"];
+        EngineFrictionPerKrpm = p["engine.frictionPerKrpm"];
+        EngineIdleRpm = p["engine.idleRpm"];
+        EngineLimiterRpm = p["engine.limiterRpm"];
+        EngineStallRpm = p["engine.stallRpm"];
+        EngineStarterTorque = p["engine.starterTorque"];
+
+        ClutchMaxTorque = p["clutch.maxTorque"];
+        ClutchEngageTime = p["clutch.engageTime"];
+        ClutchReleaseTime = p["clutch.releaseTime"];
+        ClutchBiteRpm = p["clutch.biteRpm"];
+        ClutchLaunchRpmSpan = p["clutch.launchRpmSpan"];
+
+        GearboxShiftTime = p["gearbox.shiftTime"];
+        GearboxEfficiency = p["gearbox.efficiency"];
+        GearboxRatio1 = p["gearbox.ratio1"];
+        GearboxRatio2 = p["gearbox.ratio2"];
+        GearboxRatio3 = p["gearbox.ratio3"];
+        GearboxRatio4 = p["gearbox.ratio4"];
+        GearboxRatio5 = p["gearbox.ratio5"];
+        GearboxRatioReverse = p["gearbox.ratioReverse"];
+        GearboxFinalDrive = p["gearbox.finalDrive"];
+
+        DriveShareFL = p["drive.shareFL"];
+        DriveShareFR = p["drive.shareFR"];
+        DriveShareRL = p["drive.shareRL"];
+        DriveShareRR = p["drive.shareRR"];
+        EngineTorque = p.Table("engine.torque");
+    }
+
+    public static VehicleConfig From(ParamSet p)
+    {
+        var config = new VehicleConfig(p);
+        config.Validate();
+        return config;
+    }
+
+    private void Validate()
+    {
+        Positive(MassKerb, "mass.kerb");
+        Positive(MassDriver, "mass.driver");
+        NotNegative(MassCargo, "mass.cargo");
+        Positive(WheelUnsprungFront, "wheel.unsprungFront");
+        Positive(WheelUnsprungRear, "wheel.unsprungRear");
+        Positive(BodyWheelbase, "body.wheelbase");
+        Positive(BodyTrackFront, "body.trackFront");
+        Positive(BodyTrackRear, "body.trackRear");
+        Positive(TyreRadius, "tyre.radius");
+        Positive(BodyInertiaRoll, "body.inertiaRoll");
+        Positive(BodyInertiaPitch, "body.inertiaPitch");
+        Positive(BodyInertiaYaw, "body.inertiaYaw");
+        Positive(WheelInertia, "wheel.inertia");
+        Positive(EngineInertia, "engine.inertia");
+        Positive(SuspSpringFront, "susp.springFront");
+        Positive(SuspSpringRear, "susp.springRear");
+        Positive(SuspStopStiffness, "susp.stopStiffness");
+        Positive(TyreVerticalStiffness, "tyre.verticalStiffness");
+        Positive(TyreLongitudinalStiffness, "tyre.longitudinalStiffness");
+        Positive(TyreCorneringStiffness, "tyre.corneringStiffness");
+        Positive(TyreRelaxationLongitudinal, "tyre.relaxationLongitudinal");
+        Positive(TyreRelaxationLateral, "tyre.relaxationLateral");
+        Positive(TyreSlideSpeed, "tyre.slideSpeed");
+        Positive(TyreLowSpeedLimit, "tyre.lowSpeedLimit");
+        Positive(TyreReferenceLoad, "tyre.referenceLoad");
+        Positive(ClutchEngageTime, "clutch.engageTime");
+        Positive(ClutchReleaseTime, "clutch.releaseTime");
+        Positive(GearboxShiftTime, "gearbox.shiftTime");
+
+        if (!(BodyFrontShare > 0 && BodyFrontShare < 1))
+        {
+            throw Invalid("body.frontShare", "musí byť v intervale (0; 1)");
+        }
+
+        if (!(GearboxEfficiency > 0 && GearboxEfficiency <= 1))
+        {
+            throw Invalid("gearbox.efficiency", "musí byť v intervale (0; 1]");
+        }
+
+        if (Math.Abs(DriveShareFL + DriveShareFR + DriveShareRL + DriveShareRR - 1) > 0.001)
+        {
+            throw Invalid("drive.shareFL + drive.shareFR + drive.shareRL + drive.shareRR", "súčet musí byť 1 ± 0.001");
+        }
+
+        NotNegative(EngineFrictionBase, "engine.frictionBase");
+        NotNegative(EngineFrictionPerKrpm, "engine.frictionPerKrpm");
+        NotNegative(TyreFriction, "tyre.friction");
+        NotNegative(TyreRollingResistance, "tyre.rollingResistance");
+        NotNegative(BrakeFrontMax, "brake.frontMax");
+        NotNegative(BrakeRearRatio, "brake.rearRatio");
+        NotNegative(BrakeRearKnee, "brake.rearKnee");
+        NotNegative(BrakeRearKneeSlope, "brake.rearKneeSlope");
+        NotNegative(BrakeHandbrakeMax, "brake.handbrakeMax");
+        NotNegative(SuspBumpFront, "susp.bumpFront");
+        NotNegative(SuspBumpRear, "susp.bumpRear");
+        NotNegative(SuspReboundFront, "susp.reboundFront");
+        NotNegative(SuspReboundRear, "susp.reboundRear");
+        NotNegative(SuspStopDamping, "susp.stopDamping");
+        NotNegative(SuspAntiRollFront, "susp.antiRollFront");
+        NotNegative(SuspAntiRollRear, "susp.antiRollRear");
+        NotNegative(ClutchMaxTorque, "clutch.maxTorque");
+        NotNegative(ClutchLaunchRpmSpan, "clutch.launchRpmSpan");
+        NotNegative(TyreVerticalDamping, "tyre.verticalDamping");
+        NotNegative(TyreLowSpeedDamping, "tyre.lowSpeedDamping");
+
+        if (EngineTorque.Count < 2)
+        {
+            throw Invalid("engine.torque", "tabuľka musí mať aspoň 2 body");
+        }
+
+        for (int i = 1; i < EngineTorque.Count; i++)
+        {
+            if (!(EngineTorque[i].X > EngineTorque[i - 1].X))
+            {
+                throw Invalid("engine.torque", "otáčky musia v tabuľke rásť");
+            }
+        }
+
+        if (!(SprungMass - MassCargo > 0))
+        {
+            throw Invalid("mass.kerb", "po odpočítaní neodpružených hmotností a nákladu nezostáva žiadna odpružená hmotnosť");
+        }
+
+        ValidateAxleStability("susp.bumpFront", "susp.reboundFront", SuspBumpFront, SuspReboundFront, SuspSpringFront, SuspAntiRollFront, WheelUnsprungFront);
+        ValidateAxleStability("susp.bumpRear", "susp.reboundRear", SuspBumpRear, SuspReboundRear, SuspSpringRear, SuspAntiRollRear, WheelUnsprungRear);
+    }
+
+    // Tlmenie a tuhosť pri kroku 2 ms nesmú v jednom kroku prekročiť neodpruženú hmotnosť.
+    private void ValidateAxleStability(string bumpKey, string reboundKey, double bump, double rebound, double spring, double antiRoll, double unsprung)
+    {
+        double damping = Math.Max(bump, rebound) + SuspStopDamping + TyreVerticalDamping;
+        if (damping * MaxStep / unsprung > 1)
+        {
+            throw Invalid(bump >= rebound ? bumpKey : reboundKey, "tlmenie nápravy je pri kroku 2 ms nestabilné");
+        }
+
+        double stiffness = TyreVerticalStiffness + spring + antiRoll + SuspStopStiffness;
+        if (stiffness * MaxStep * MaxStep / unsprung > 1)
+        {
+            throw Invalid("tyre.verticalStiffness", "tuhosť nápravy je pri kroku 2 ms nestabilná");
+        }
+    }
+
+    private static void Positive(double value, string key)
+    {
+        // !(value > 0) chytí aj NaN
+        if (!(value > 0))
+        {
+            throw Invalid(key, "musí byť väčšie ako 0");
+        }
+    }
+
+    private static void NotNegative(double value, string key)
+    {
+        if (!(value >= 0))
+        {
+            throw Invalid(key, "nesmie byť záporné");
+        }
+    }
+
+    private static ArgumentException Invalid(string key, string reason) =>
+        new($"Neplatná hodnota \"{key}\": {reason}.");
+}
