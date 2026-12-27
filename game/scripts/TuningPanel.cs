@@ -178,14 +178,18 @@ public partial class TuningPanel : PanelContainer
 
     private static string GroupTitle(TuningEntry entry)
     {
-        if (entry.Section == TuningStore.SurfaceSection)
+        string prefix = entry.Key.Split('.')[0];
+        if (entry.Section == TuningStore.SurfaceSection && prefix is ("asphalt" or "grass" or "dirt" or "slick"))
         {
             return "povrchy";
         }
 
-        string prefix = entry.Key.Split('.')[0];
         return prefix switch
         {
+            "soil" => "zem a blato",
+            "tree" => "stromy",
+            "winch" => "navijak",
+            "service" => "obsluha",
             "mass" => "hmotnosť",
             "body" => "karoséria",
             "aero" => "aerodynamika",

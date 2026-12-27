@@ -12,6 +12,9 @@ public partial class Hud : CanvasLayer
     private const double RedlineRpm = 6000;
     private const double RefusedSeconds = 2;
     private const double StationSeconds = 3;
+    private const double NoticeSeconds = 3;
+    // Nad touto silou (N) na spodku auta sa ukáže „Spodok na zemi“.
+    private const double GroundLoadLimit = 500;
     private const double KmhPerMetrePerSecond = 3.6;
     private const int TextOutline = 6;
 
@@ -26,10 +29,15 @@ public partial class Hud : CanvasLayer
     private readonly Label _speed;
     private readonly Label _station;
     private readonly Label _stall;
+    private readonly Label _ground;
     private readonly Label _handbrake;
     private readonly Label _refused;
+    private readonly Label _notice;
+    private readonly Label _pressure;
+    private readonly Label _winchLine;
     private readonly PanelContainer _help;
     private double _stationLeft;
+    private double _noticeLeft;
     private double _refusedLeft;
     private double _helpLeft;
 
@@ -70,21 +78,38 @@ public partial class Hud : CanvasLayer
         root.AddChild(gauge);
 
         _stall = MakeLabel(32, Alarm, HorizontalAlignment.Center, "Motor zhasol, podrž I");
+        _ground = MakeLabel(32, Amber, HorizontalAlignment.Center, "Spodok na zemi");
         _handbrake = MakeLabel(32, Amber, HorizontalAlignment.Center, "Ručná brzda");
         _refused = MakeLabel(32, Amber, HorizontalAlignment.Center, "Spiatočka sa dá zaradiť až po zastavení");
-        var messages = new VBoxContainer();
+        var messages = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         messages.AddChild(_stall);
+        messages.AddChild(_ground);
         messages.AddChild(_handbrake);
         messages.AddChild(_refused);
         Place(messages, Control.LayoutPreset.CenterBottom, Control.GrowDirection.Both, Control.GrowDirection.Begin, new Vector2(0, -24));
         root.AddChild(messages);
 
+        // Názov stanice a hlásenie (terén, tlak, navijak) sú pod sebou hore v strede.
         _station = MakeLabel(48, Pale, HorizontalAlignment.Center);
-        Place(_station, Control.LayoutPreset.CenterTop, Control.GrowDirection.Both, Control.GrowDirection.End, new Vector2(0, 24));
-        root.AddChild(_station);
+        _notice = MakeLabel(32, Amber, HorizontalAlignment.Center);
+        var top = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        top.AddChild(_station);
+        top.AddChild(_notice);
+        Place(top, Control.LayoutPreset.CenterTop, Control.GrowDirection.Both, Control.GrowDirection.End, new Vector2(0, 24));
+        root.AddChild(top);
 
-        _help = new PanelContainer();
-        var helpLines = new VBoxContainer();
+        // Tlak v pneumatikách a riadok navijaka vľavo dole.
+        _pressure = MakeLabel(32, Pale, HorizontalAlignment.Left);
+        _winchLine = MakeLabel(24, Pale, HorizontalAlignment.Left);
+        var lower = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        lower.AddChild(_pressure);
+        lower.AddChild(_winchLine);
+        Place(lower, Control.LayoutPreset.BottomLeft, Control.GrowDirection.End, Control.GrowDirection.Begin, new Vector2(24, -24));
+        root.AddChild(lower);
+
+        // Nápoveda celá ignoruje myš, takže klik na strom pod ňou prejde do sveta.
+        _help = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        var helpLines = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         helpLines.AddThemeConstantOverride("separation", 6);
         helpLines.AddChild(MakeLabel(34, Amber, HorizontalAlignment.Left, "Ovládanie"));
         foreach (string line in HelpLines)
@@ -93,7 +118,7 @@ public partial class Hud : CanvasLayer
         }
 
         // Vnútorné odsadenie panela: 16 px zľava a sprava, 12 px zhora a zdola.
-        var margin = new MarginContainer();
+        var margin = new MarginContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         margin.AddThemeConstantOverride("margin_left", 16);
         margin.AddThemeConstantOverride("margin_right", 16);
         margin.AddThemeConstantOverride("margin_top", 12);
@@ -113,7 +138,10 @@ public partial class Hud : CanvasLayer
         "Medzerník: ručná brzda",
         "E hore, Q dole: radenie (R, N, 1 až 5)",
         "I: štartér",
-        "1 až 7: prenesie auto na stanicu, R: na poslednú stanicu",
+        "1 až 9 a 0: prenesie auto na stanicu, R: na poslednú stanicu",
+        "V a F, podrž: tlak v pneumatikách, iba v stoji (v blate pomáha nižší)",
+        "Ľavé tlačidlo myši na strom: pripne navijak, N: navíjanie zapne a zastaví, X: odhákne",
+        "F5: zarovná terén a postaví stromy",
         "C: kamera za autom alebo z kapoty, pravé tlačidlo myši: otáčanie",
         "F1: telemetria (sily a preklz kolies)",
         "F2: ladenie parametrov za jazdy",
@@ -125,6 +153,13 @@ public partial class Hud : CanvasLayer
     {
         _station.Text = name;
         _stationLeft = StationSeconds;
+    }
+
+    // Hlásenie pod názvom stanice na tri sekundy (zarovnanie terénu, tlak, navijak).
+    public void ShowNotice(string text)
+    {
+        _notice.Text = text;
+        _noticeLeft = NoticeSeconds;
     }
 
     // Nápoveda zostane, kým sa neskryje; pri štarte sa skryje sama po 12 sekundách.
@@ -154,12 +189,24 @@ public partial class Hud : CanvasLayer
         _revFill.Color = vehicle.EngineRpm > RedlineRpm ? Red : Pale;
 
         _stall.Visible = !vehicle.EngineRunning;
+        _ground.Visible = vehicle.BodyGroundLoad > GroundLoadLimit;
         _handbrake.Visible = vehicle.Inputs.Handbrake > 0.5;
+
+        _pressure.Text = $"Tlak {ShownNumber.Fixed(vehicle.TyrePressure, "F1")} bar";
+        var winch = vehicle.Winch;
+        _winchLine.Visible = winch.Attached;
+        if (winch.Attached)
+        {
+            string state = winch.Winding ? "Navijak navíja" : "Navijak stojí";
+            _winchLine.Text = $"{state}: ťah {ShownNumber.Fixed(winch.Tension / 1000, "F1")} kN, lano {ShownNumber.Fixed(winch.RopeLength, "F1")} m";
+        }
 
         _refusedLeft = Math.Max(0, _refusedLeft - delta);
         _refused.Visible = _refusedLeft > 0;
         _stationLeft = Math.Max(0, _stationLeft - delta);
         _station.Visible = _stationLeft > 0;
+        _noticeLeft = Math.Max(0, _noticeLeft - delta);
+        _notice.Visible = _noticeLeft > 0;
         _helpLeft = Math.Max(0, _helpLeft - delta);
         _help.Visible = _helpLeft > 0;
     }
@@ -181,7 +228,7 @@ public partial class Hud : CanvasLayer
 
     private static Label MakeLabel(int fontSize, Color colour, HorizontalAlignment alignment, string text = "")
     {
-        var label = new Label { Text = text, HorizontalAlignment = alignment };
+        var label = new Label { Text = text, HorizontalAlignment = alignment, MouseFilter = Control.MouseFilterEnum.Ignore };
         label.AddThemeFontSizeOverride("font_size", fontSize);
         label.AddThemeColorOverride("font_color", colour);
         label.AddThemeColorOverride("font_outline_color", new Color(0, 0, 0, 0.9f));

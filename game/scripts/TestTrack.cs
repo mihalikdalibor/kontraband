@@ -8,8 +8,8 @@ namespace Kontraband.Game;
 // Stanica skúšobnej dráhy. Heading v radiánoch, 0 smeruje k −Z, kladný sa otáča doprava (k +X).
 public sealed record Station(string Name, double X, double Z, double Heading);
 
-// Skúšobná dráha. Výška a povrch sú čisté funkcie (x, z); z tých istých polí sa stavajú jadro (GridGround),
-// sieť aj kolízia, takže kolesá, karoséria a to, čo vidno, sa nemôžu rozísť.
+// Skúšobná dráha. Výška a povrch sú čisté funkcie (x, z); z tých istých polí sa stavajú jadro (DeformableGround)
+// a kolízia, sieť zeme stavia TerrainView z jadra, takže kolesá, karoséria a to, čo vidno, sa nemôžu rozísť.
 public partial class TestTrack : Node3D
 {
     public const int GridSize = 401;
@@ -25,7 +25,11 @@ public partial class TestTrack : Node3D
     private const float TrunkRadius = 0.22f;
     private const float TrunkLength = 7;
 
-    // Stanice v poradí kláves 1–7; sú to jediné miesta, kam hráč auto prenesie.
+    // Na mäkkej zemi karosériu nesie jadro; keby Jolt ležal na zemi v tej istej výške, karosériu by niesli dvakrát.
+    // Mapa kolízie je preto pod mäkkými vrcholmi o toto (m) nižšie, Jolt je iba poistka.
+    private const float SoftCollisionDrop = 0.6f;
+
+    // Stanice v poradí kláves 1–9 a 0; sú to jediné miesta, kam hráč auto prenesie.
     public static IReadOnlyList<Station> Stations { get; } =
     [
         new Station("Rovinka", 0, 180, 0),
@@ -35,6 +39,9 @@ public partial class TestTrack : Node3D
         new Station("Zráz 45°", 67.5, -10, 0),
         new Station("Poľná cesta", -20, 170, 0),
         new Station("Prekážky", 138, 75, 0),
+        new Station("Lesná cesta", ForestArea.RoadCentre(172), 172, ForestArea.RoadHeading(172)),
+        new Station("Mokrá lúka", ForestArea.RoadCentre(-15) - 7, -15, -Math.PI / 2),
+        new Station("Blatová jama", ForestArea.RoadCentre(56), 56, ForestArea.RoadHeading(56)),
     ];
 
     // Zóny sa neprekrývajú. Okraje, kde výška klesá k nule alebo sa povrch mení, sú vnútri ich hraníc.
@@ -45,14 +52,16 @@ public partial class TestTrack : Node3D
     private static readonly Zone RoadZone = new(-26, -14, -180, 180);
     private static readonly Zone[] Zones = [StraightZone, PlazaZone, HillZone, CrossZone, RoadZone];
 
+    // Výška a povrch sa berú z jadra pri stavbe mriežky; vlhkosť je z MoistureAt.
     private readonly float[] _heights;
     private readonly byte[] _surfaces;
 
-    public TestTrack(ParamSet surfaces)
+    public TestTrack(SoilConfig soil)
     {
-        ArgumentNullException.ThrowIfNull(surfaces);
+        ArgumentNullException.ThrowIfNull(soil);
         _heights = new float[GridSize * GridSize];
         _surfaces = new byte[GridSize * GridSize];
+        var moisture = new float[GridSize * GridSize];
         for (int row = 0; row < GridSize; row++)
         {
             for (int column = 0; column < GridSize; column++)
@@ -61,18 +70,15 @@ public partial class TestTrack : Node3D
                 double z = GridOrigin + row;
                 _heights[row * GridSize + column] = (float)HeightAt(x, z);
                 _surfaces[row * GridSize + column] = SurfaceAt(x, z);
+                moisture[row * GridSize + column] = (float)MoistureAt(x, z);
             }
         }
 
-        // Poradie povrchov: 0 asfalt, 1 tráva, 2 hlina, 3 klzké.
-        var friction = new[]
-        {
-            surfaces["asphalt.friction"], surfaces["grass.friction"], surfaces["dirt.friction"], surfaces["slick.friction"],
-        };
-        Ground = new GridGround(GridOrigin, GridOrigin, 1, GridSize, GridSize, _heights, _surfaces, friction);
+        Ground = new DeformableGround(GridOrigin, GridOrigin, 1, GridSize, GridSize, _heights, _surfaces, moisture, soil);
+        ForestArea.CarveRuts(Ground);
     }
 
-    public GridGround Ground { get; }
+    public DeformableGround Ground { get; }
 
     public static Vector3 ForwardOf(double heading) => new((float)Math.Sin(heading), 0, (float)-Math.Cos(heading));
 
@@ -80,6 +86,11 @@ public partial class TestTrack : Node3D
 
     public static double HeightAt(double x, double z)
     {
+        if (ForestArea.Contains(x, z))
+        {
+            return ForestArea.HeightAt(x, z, SurroundingHeight(x, z));
+        }
+
         if (RoadZone.Contains(x, z))
         {
             return RoadHeight(x, z);
@@ -100,7 +111,12 @@ public partial class TestTrack : Node3D
             return 0;
         }
 
-        // Okolie je trávnaté zvlnenie, ktoré sa k okrajom zón zbieha na nulu do 6 m.
+        return SurroundingHeight(x, z);
+    }
+
+    // Okolie je trávnaté zvlnenie, ktoré sa k okrajom zón zbieha na nulu do 6 m. Je aj základom výšky lesa.
+    private static double SurroundingHeight(double x, double z)
+    {
         double nearest = double.MaxValue;
         foreach (var zone in Zones)
         {
@@ -112,6 +128,11 @@ public partial class TestTrack : Node3D
 
     public static byte SurfaceAt(double x, double z)
     {
+        if (ForestArea.Contains(x, z))
+        {
+            return ForestArea.SurfaceAt(x, z);
+        }
+
         if (RoadZone.Contains(x, z) || HillZone.Contains(x, z))
         {
             return Dirt;
@@ -130,9 +151,24 @@ public partial class TestTrack : Node3D
         return StraightZone.Contains(x, z) ? Asphalt : Grass;
     }
 
+    // Vlhkosť (0 až 1) podľa povrchu: tráva a hlina sú takmer suché (0.15 a 0.12), asfalt, betón a klzká plocha nie sú zem.
+    public static double MoistureAt(double x, double z)
+    {
+        if (ForestArea.Contains(x, z))
+        {
+            return ForestArea.MoistureAt(x, z);
+        }
+
+        return SurfaceAt(x, z) switch
+        {
+            Grass => 0.15,
+            Dirt => 0.12,
+            _ => 0,
+        };
+    }
+
     public override void _Ready()
     {
-        AddChild(BuildGroundMesh());
         AddChild(BuildCollision());
         AddChild(BuildCentreLine());
         BuildDistanceSigns();
@@ -207,15 +243,21 @@ public partial class TestTrack : Node3D
     // Betón je pásmo x 75 až 84 na zraze; na nič iné sa nevzťahuje.
     private static bool IsConcrete(double x, double z) => CrossZone.Contains(x, z) && x >= 75;
 
-    private static Color ColourAt(double x, double z, byte surface)
+    // Farba povrchu pre mapu farieb v TerrainView.
+    public static Color ColourAt(double x, double z)
     {
-        // Farby sú sRGB (hex z referencie), materiál ich číta ako sRGB, inak by vyzerali vybielené.
+        // Farby sú sRGB (hex z referencie), mapa ich číta ako sRGB, inak by vyzerali vybielené.
+        if (ForestArea.Contains(x, z))
+        {
+            return ForestArea.ColourAt(x, z);
+        }
+
         if (IsConcrete(x, z))
         {
             return new Color(0.541f, 0.541f, 0.522f);
         }
 
-        return surface switch
+        return SurfaceAt(x, z) switch
         {
             Asphalt => new Color(0.271f, 0.278f, 0.290f),
             Grass => new Color(0.357f, 0.388f, 0.251f),
@@ -224,91 +266,19 @@ public partial class TestTrack : Node3D
         };
     }
 
-    private MeshInstance3D BuildGroundMesh()
-    {
-        int count = GridSize * GridSize;
-        var vertices = new Vector3[count];
-        var normals = new Vector3[count];
-        var colours = new Color[count];
-        for (int row = 0; row < GridSize; row++)
-        {
-            for (int column = 0; column < GridSize; column++)
-            {
-                int i = row * GridSize + column;
-                double x = GridOrigin + column;
-                double z = GridOrigin + row;
-                vertices[i] = new Vector3((float)x, _heights[i], (float)z);
-                normals[i] = GodotConvert.ToGodot(Ground.Sample(x, z).Normal);
-                colours[i] = ColourAt(x, z, _surfaces[i]);
-            }
-        }
-
-        // Klzká plocha ide do vlastnej plochy s lesklejším materiálom; ostatné trojuholníky idú do prvej.
-        var common = new List<int>();
-        var slick = new List<int>();
-        for (int row = 0; row < GridSize - 1; row++)
-        {
-            for (int column = 0; column < GridSize - 1; column++)
-            {
-                int a = row * GridSize + column;
-                int b = a + 1;
-                int c = a + GridSize;
-                int d = c + 1;
-                var target = _surfaces[a] == Slick ? slick : common;
-                // Godot má prednú stranu v smere hodinových ručičiek; pri pohľade zhora sú (a, b, d) a (a, d, c) takto orientované.
-                target.AddRange([a, b, d, a, d, c]);
-            }
-        }
-
-        var mesh = new ArrayMesh();
-        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, SurfaceArrays(vertices, normals, colours, common.ToArray()));
-        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, SurfaceArrays(vertices, normals, colours, slick.ToArray()));
-
-        // Jemný šum ako normálová mapa: vidno rýchlosť, farba zostáva z povrchov.
-        var noise = new NoiseTexture2D
-        {
-            Width = 512,
-            Height = 512,
-            Seamless = true,
-            AsNormalMap = true,
-            BumpStrength = 2,
-            Noise = new FastNoiseLite { Frequency = 0.03f },
-        };
-        var instance = new MeshInstance3D { Mesh = mesh };
-        instance.SetSurfaceOverrideMaterial(0, GroundMaterial(noise, 0.95f));
-        instance.SetSurfaceOverrideMaterial(1, GroundMaterial(noise, 0.3f));
-        return instance;
-    }
-
-    private static StandardMaterial3D GroundMaterial(Texture2D noise, float roughness) => new()
-    {
-        VertexColorUseAsAlbedo = true,
-        VertexColorIsSrgb = true,
-        Roughness = roughness,
-        NormalEnabled = true,
-        NormalTexture = noise,
-        Uv1Triplanar = true,
-        Uv1Scale = new Vector3(0.1f, 0.1f, 0.1f),
-    };
-
-    private static Godot.Collections.Array SurfaceArrays(Vector3[] vertices, Vector3[] normals, Color[] colours, int[] indices)
-    {
-        var arrays = new Godot.Collections.Array();
-        arrays.Resize((int)Mesh.ArrayType.Max);
-        arrays[(int)Mesh.ArrayType.Vertex] = vertices;
-        arrays[(int)Mesh.ArrayType.Normal] = normals;
-        arrays[(int)Mesh.ArrayType.Color] = colours;
-        arrays[(int)Mesh.ArrayType.Index] = indices;
-        return arrays;
-    }
-
-    // Výšková mriežka v počiatku s bunkou 1 m pokrýva presne tie isté vrcholy ako GridGround.
+    // Výšková mriežka v počiatku s bunkou 1 m pokrýva presne tie isté vrcholy ako jadro.
     private StaticBody3D BuildCollision()
     {
+        var map = new float[_heights.Length];
+        for (int i = 0; i < map.Length; i++)
+        {
+            map[i] = SoilConfig.IsSoft(_surfaces[i]) ? _heights[i] - SoftCollisionDrop : _heights[i];
+        }
+
         var body = new StaticBody3D();
         body.AddChild(new CollisionShape3D
         {
-            Shape = new HeightMapShape3D { MapWidth = GridSize, MapDepth = GridSize, MapData = _heights },
+            Shape = new HeightMapShape3D { MapWidth = GridSize, MapDepth = GridSize, MapData = map },
         });
         return body;
     }
@@ -410,14 +380,14 @@ public partial class TestTrack : Node3D
             new Color(0.55f, 0.5f, 0.45f));
     }
 
-    // Neviditeľná stena 5 m vysoká okolo celej mriežky; spodok je pod zemou, aby nezostala medzera.
+    // Neviditeľná stena okolo celej mriežky, od −3 do 40 m: pod najnižšou zemou aj nad najvyššou, aby nezostala medzera.
     private void BuildBoundary()
     {
         const float edge = 200.5f;
-        AddBlock(new Vector3(0, 2, -edge), new Vector3(402, 6, 1), null);
-        AddBlock(new Vector3(0, 2, edge), new Vector3(402, 6, 1), null);
-        AddBlock(new Vector3(-edge, 2, 0), new Vector3(1, 6, 402), null);
-        AddBlock(new Vector3(edge, 2, 0), new Vector3(1, 6, 402), null);
+        AddBlock(new Vector3(0, 18.5f, -edge), new Vector3(402, 43, 1), null);
+        AddBlock(new Vector3(0, 18.5f, edge), new Vector3(402, 43, 1), null);
+        AddBlock(new Vector3(-edge, 18.5f, 0), new Vector3(1, 43, 402), null);
+        AddBlock(new Vector3(edge, 18.5f, 0), new Vector3(1, 43, 402), null);
     }
 
     private void AddBlock(Vector3 centre, Vector3 size, Color? colour)

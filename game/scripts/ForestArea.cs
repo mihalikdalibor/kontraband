@@ -1,0 +1,342 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using Kontraband.Physics;
+
+namespace Kontraband.Game;
+
+// Strom v lese: stred na zemi (x, z), polomer kmeňa a výška v metroch.
+public readonly record struct TreeSpot(double X, double Z, double Radius, double Height);
+
+// Blatový úsek na lesnej ceste: stred v z, dĺžka pozdĺž cesty, vlhkosť a hĺbka jamy v metroch.
+public readonly record struct MudHole(double Z, double Length, double Moisture, double Depth);
+
+// Lesná oblasť na západ od skúšobnej dráhy: kopcovitý terén, kľukatá lesná cesta s blatom, mokrá lúka vo svahu a stromy.
+public static class ForestArea
+{
+    private const double WestEdge = -200;
+    private const double EastEdge = -93;
+    private const double NorthSouthEdge = 196;
+
+    private const double RoadHalfWidth = 1.9;
+    private const double MeadowEdgeU = -4;
+    private const double MeadowZMin = -62;
+    private const double MeadowZMax = 32;
+
+    // Koľaj v blatovom úseku je najviac 1.4-násobne hlbšia než mimo neho.
+    private const double RutDepthInHole = 1.4;
+    // Stromy pri blatovom úseku: 3.3 m od osi, rozstup 3.5 m, pravá strana posunutá o polovicu rozstupu, 9 m pred a za úsekom.
+    private const double FlankOffset = 3.3;
+    private const double FlankSpacing = 3.5;
+    private const double FlankStagger = 0.5;
+    private const double FlankReach = 9;
+
+    public static IReadOnlyList<MudHole> MudHoles { get; } =
+    [
+        new MudHole(150, 10, 0.77, 0.08),
+        new MudHole(45, 10, 0.80, 0.18),
+        new MudHole(10, 12, 0.75, 0.12),
+        new MudHole(-30, 14, 0.80, 0.12),
+        new MudHole(-75, 14, 0.85, 0.20),
+        new MudHole(-130, 12, 0.80, 0.15),
+    ];
+
+    // Musí byť za MudHoles, lebo sa z nich stavia.
+    public static IReadOnlyList<TreeSpot> Trees { get; } = BuildTrees();
+
+    // Oblasť je x od −200 do −93 a |z| ≤ 196.
+    public static bool Contains(double x, double z) => x >= WestEdge && x <= EastEdge && Math.Abs(z) <= NorthSouthEdge;
+
+    // Os lesnej cesty v x pre dané z.
+    public static double RoadCentre(double z) =>
+        -140 + 14 * Math.Sin(2 * Math.PI * z / 190) + 5 * Math.Sin(2 * Math.PI * z / 71 + 1);
+
+    // Smer cesty smerom k −z (heading, 0 smeruje k −Z, kladný doprava); derivácia rozdielom ±0.5 m.
+    public static double RoadHeading(double z) => -Math.Atan(RoadCentre(z + 0.5) - RoadCentre(z - 0.5));
+
+    // Výška: tvar lesa plus výška skúšobnej dráhy (baseHeight), ktorá sa na východnom okraji a na koncoch oblasti vytráca.
+    public static double HeightAt(double x, double z, double baseHeight)
+    {
+        double blend = Math.Max(Smoothstep(-99, -93, x), Smoothstep(190, 196, Math.Abs(z)));
+        return ShapeHeight(x, z) + baseHeight * blend;
+    }
+
+    public static byte SurfaceAt(double x, double z) => IsMeadow(x - RoadCentre(z), z) ? TestTrack.Grass : TestTrack.Dirt;
+
+    // Vlhkosť 0 až 1: cesta, lúka a lesná pôda, mokré blato v úsekoch a plynulý prechod k zemi za okrajom.
+    public static double MoistureAt(double x, double z)
+    {
+        double u = x - RoadCentre(z);
+        double moisture;
+        if (Math.Abs(u) < RoadHalfWidth)
+        {
+            moisture = 0.45 + 0.06 * Noise(x, z, 9);
+        }
+        else if (IsMeadow(u, z))
+        {
+            moisture = 0.62 - 0.22 * Math.Clamp((MeadowEdgeU - u) / 40, 0, 1);
+        }
+        else
+        {
+            moisture = 0.32 + 0.06 * Noise(x, z, 13);
+        }
+
+        foreach (var hole in MudHoles)
+        {
+            moisture += (hole.Moisture - moisture) * HoleWeight(hole, x, z);
+        }
+
+        moisture = Math.Clamp(moisture, 0.05, 0.98);
+        // Posledných 5 m pri x = −93 a pri |z| = 196 sa plynule mení na 0.15, ako je zem za okrajom.
+        double edge = (1 - Smoothstep(-98, -93, x)) * (1 - Smoothstep(191, 196, Math.Abs(z)));
+        return 0.15 + (moisture - 0.15) * edge;
+    }
+
+    // Farba sRGB bez vlhkosti; tmavšiu a lesklejšiu mokrú zem dodá shader z mapy vlhkosti.
+    // Cesta je svetlá udupaná hlina, okolo nej pás trávy, ďalej tmavá lesná pôda; blatové úseky sú tmavšie.
+    public static Color ColourAt(double x, double z)
+    {
+        double u = x - RoadCentre(z);
+        double r;
+        double g;
+        double b;
+        if (IsMeadow(u, z))
+        {
+            double patches = 0.03 * Noise(x, z, 6);
+            (r, g, b) = (0.34 + patches, 0.40 + patches, 0.20 + patches);
+        }
+        else
+        {
+            double leaves = 0.03 * Noise(x, z, 3);
+            double moss = Math.Max(Noise(x, z, 11), 0) * 0.05;
+            double floor = Smoothstep(1.6, 2.5, Math.Abs(u));
+            // Pás trávy po stranách cesty, od 1.9 do 4 m od osi.
+            double verge = Smoothstep(1.9, 2.5, Math.Abs(u)) * (1 - Smoothstep(3.0, 4.2, Math.Abs(u)));
+            (r, g, b) = (
+                Lerp(0.52, 0.23 + leaves, floor),
+                Lerp(0.42, 0.19 + leaves + moss, floor),
+                Lerp(0.30, 0.12 + leaves, floor));
+            (r, g, b) = (Lerp(r, 0.31, 0.6 * verge), Lerp(g, 0.35, 0.6 * verge), Lerp(b, 0.17, 0.6 * verge));
+        }
+
+        double mud = 0;
+        foreach (var hole in MudHoles)
+        {
+            mud = Math.Max(mud, HoleWeight(hole, x, z));
+        }
+
+        return new Color(
+            (float)Lerp(r, 0.27, 0.95 * mud),
+            (float)Lerp(g, 0.19, 0.95 * mud),
+            (float)Lerp(b, 0.12, 0.95 * mud));
+    }
+
+    // Dve koľaje v osi cesty (±0.70 m) a val pri vonkajšej hrane. Volá sa po stavbe zeme a po každom jej vynulovaní.
+    public static void CarveRuts(DeformableGround ground)
+    {
+        ArgumentNullException.ThrowIfNull(ground);
+        // Krok 6 cm pozdĺž cesty, od z = −180 do 180.
+        for (int k = -3000; k <= 3000; k++)
+        {
+            double z = k * 0.06;
+            double centre = RoadCentre(z);
+            double slope = RoadSlope(z);
+            double length = Math.Sqrt(1 + slope * slope);
+            // Kolmica na smer cesty: (1, −slope) / length.
+            double nx = 1 / length;
+            double nz = -slope / length;
+            // Koniec cesty pri |z| 170 až 180 m sa vytráca, aby koľaj ani val nemali schod.
+            double endFade = 1 - Smoothstep(170, 180, Math.Abs(z));
+            double depthScale = RutDepthScale(z) * endFade;
+            for (int side = -1; side <= 1; side += 2)
+            {
+                double rutX = centre + side * 0.70 * nx;
+                double rutZ = z + side * 0.70 * nz;
+                double depth = (0.035 + 0.02 * Noise(rutX, rutZ, 7)) * depthScale;
+                ground.Carve(rutX, rutZ, 0.17, -depth, 0.5);
+
+                // Val leží tesne za vonkajšou hranou koľaje (0.70 + 0.17 + 0.12 m od osi).
+                ground.Carve(centre + side * 0.99 * nx, z + side * 0.99 * nz, 0.12, 0.02 * endFade, 0);
+            }
+        }
+    }
+
+    private static bool IsMeadow(double u, double z) => u < MeadowEdgeU && z >= MeadowZMin && z <= MeadowZMax;
+
+    // Derivácia RoadCentre podľa z.
+    private static double RoadSlope(double z) =>
+        14 * 2 * Math.PI / 190 * Math.Cos(2 * Math.PI * z / 190)
+        + 5 * 2 * Math.PI / 71 * Math.Cos(2 * Math.PI * z / 71 + 1);
+
+    // Tvar lesa bez skúšobnej dráhy: kopec na východe, svah na západ od cesty a jamy.
+    private static double ShapeHeight(double x, double z)
+    {
+        double u = x - RoadCentre(z);
+        double edge = Smoothstep(196, 165, Math.Abs(z));
+        double east = Smoothstep(-93, -116, x);
+        double side = 0.17 + 0.06 * Math.Cos(2 * Math.PI * (z + 15) / 150);
+        double west = Math.Max(-u - 3, 0);
+        double slope = side * west * west / (west + 4);
+        double onRoad = 1 - Smoothstep(1.8, 4.5, Math.Abs(u));
+        double bumps = (0.10 * Noise(x, z, 5) + 0.35 * Noise(x, z, 17)) * (1 - 0.75 * onRoad);
+        double h = Elevation(z) * east + slope * edge + bumps * edge * Smoothstep(-93, -99, x);
+        foreach (var hole in MudHoles)
+        {
+            h -= hole.Depth * HoleWeight(hole, x, z);
+        }
+
+        return h;
+    }
+
+    // Váha jamy: 1 v strede úseku na osi cesty, 0 mimo; vyhladzuje sa 2 m na koncoch a od |u| 1.8 do 3.2 m.
+    private static double HoleWeight(MudHole hole, double x, double z)
+    {
+        double u = x - RoadCentre(z);
+        return (1 - Smoothstep(hole.Length / 2 - 2, hole.Length / 2 + 2, Math.Abs(z - hole.Z)))
+            * (1 - Smoothstep(1.8, 3.2, Math.Abs(u)));
+    }
+
+    // Koľaj je v blatovom úseku až 1.4-násobne hlbšia; na koncoch úseku sa to plynule mení rovnako ako hĺbka jamy, bez schodu v koľaji.
+    private static double RutDepthScale(double z)
+    {
+        double scale = 1;
+        foreach (var hole in MudHoles)
+        {
+            scale = Math.Max(scale, RutDepthInHole - (RutDepthInHole - 1) * Smoothstep(hole.Length / 2 - 2, hole.Length / 2 + 2, Math.Abs(z - hole.Z)));
+        }
+
+        return scale;
+    }
+
+    private static double Lerp(double a, double b, double t) => a + (b - a) * t;
+
+    private static double Elevation(double z) => 9 * Smoothstep(180, 60, z) * (1 - Smoothstep(-20, -180, z));
+
+    private static double Smoothstep(double a, double b, double x)
+    {
+        double t = Math.Clamp((x - a) / (b - a), 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    // Pseudonáhodné číslo od −1 do 1 pre celočíselnú mriežku. Aritmetika je 32-bitová bez znamienka.
+    private static double HashV(int i, int j)
+    {
+        unchecked
+        {
+            uint h = (uint)i * 374761393u + (uint)j * 668265263u;
+            h = (h ^ (h >> 13)) * 1274126177u;
+            return (double)((h ^ (h >> 16)) & 0xffffff) / 0xffffff * 2 - 1;
+        }
+    }
+
+    // Hladký šum s vlnovou dĺžkou wl (metre): bilineárna interpolácia hodnôt HashV.
+    private static double Noise(double x, double z, double wl)
+    {
+        double u = x / wl;
+        double v = z / wl;
+        double fu = Math.Floor(u);
+        double fv = Math.Floor(v);
+        int i = (int)fu;
+        int j = (int)fv;
+        double a = u - fu;
+        double b = v - fv;
+        a = a * a * (3 - 2 * a);
+        b = b * b * (3 - 2 * b);
+        return (HashV(i, j) * (1 - a) + HashV(i + 1, j) * a) * (1 - b)
+            + (HashV(i, j + 1) * (1 - a) + HashV(i + 1, j + 1) * a) * b;
+    }
+
+    // Mriežka po 4.5 m s posunom do ±1.6 m. Vynechá sa pás cesty |u| < 3, okraj oblasti 4 m a každý štvrtý kandidát;
+    // na lúke ostane iba každý dvanásty. Pri blatových úsekoch sú stromy po oboch stranách, iné bližšie než 1.2 m odpadnú.
+    private static IReadOnlyList<TreeSpot> BuildTrees()
+    {
+        var flank = FlankTrees();
+        var grid = new List<TreeSpot>();
+        int meadowCount = 0;
+        int candidates = 0;
+        for (int j = 0; j < 88; j++)
+        {
+            for (int i = 0; i < 25; i++)
+            {
+                double x = -200 + 4.5 * i + 1.6 * HashV(i, j);
+                double z = -196 + 4.5 * j + 1.6 * HashV(i, j + 1000);
+                if (x < -196 || x > -97 || Math.Abs(z) > 192)
+                {
+                    continue;
+                }
+
+                double u = x - RoadCentre(z);
+                if (Math.Abs(u) < 3)
+                {
+                    continue;
+                }
+
+                if (IsMeadow(u, z) && ++meadowCount % 12 != 0)
+                {
+                    continue;
+                }
+
+                if (candidates++ % 4 == 0)
+                {
+                    continue;
+                }
+
+                double t = (HashV(i + 2000, j) + HashV(i, j + 3000) + 2) / 4;
+                double radius = 0.04 + 0.18 * t;
+                grid.Add(new TreeSpot(x, z, radius, 6 + 60 * radius));
+            }
+        }
+
+        var trees = new List<TreeSpot>();
+        foreach (var tree in grid)
+        {
+            if (!IsNear(tree, flank, 1.2))
+            {
+                trees.Add(tree);
+            }
+        }
+
+        trees.AddRange(flank);
+        return trees;
+    }
+
+    // Stromy po oboch stranách každého blatového úseku: 3.3 m od osi cesty, rozstup 3.5 m, pravá strana posunutá o polovicu rozstupu,
+    // od 9 m pred po 9 m za úsekom.
+    private static List<TreeSpot> FlankTrees()
+    {
+        var trees = new List<TreeSpot>();
+        for (int h = 0; h < MudHoles.Count; h++)
+        {
+            var hole = MudHoles[h];
+            double start = hole.Z - hole.Length / 2 - FlankReach;
+            double end = hole.Z + hole.Length / 2 + FlankReach;
+            for (int k = 0; start + FlankSpacing * k <= end + 1e-9; k++)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    double z = start + FlankSpacing * k + (side > 0 ? FlankStagger * FlankSpacing : 0);
+                    double t = (HashV(7000 + h, 2 * k + (side > 0 ? 1 : 0)) + 1) / 2;
+                    double radius = 0.12 + 0.06 * t;
+                    trees.Add(new TreeSpot(RoadCentre(z) + side * FlankOffset, z, radius, 6 + 60 * radius));
+                }
+            }
+        }
+
+        return trees;
+    }
+
+    private static bool IsNear(TreeSpot tree, List<TreeSpot> others, double distance)
+    {
+        foreach (var other in others)
+        {
+            double dx = tree.X - other.X;
+            double dz = tree.Z - other.Z;
+            if (Math.Sqrt(dx * dx + dz * dz) < distance)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

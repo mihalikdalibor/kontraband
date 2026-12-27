@@ -12,6 +12,8 @@
     "body.inertiaRoll": { "label": "zotrvačnosť pri náklone do strán", "value": 370, "unit": "kg·m²", "estimate": "Penn State ME481 prepočítané na hmotnosť a rázvor. Zdroj: Penn State ME481, trieda Passenger Small, https://www.me.psu.edu/sommer/me481/notes_07_04.docx" },
     "body.inertiaPitch": { "label": "zotrvačnosť pri predklone", "value": 1500, "unit": "kg·m²", "estimate": "Penn State ME481 prepočítané na hmotnosť a rázvor. Zdroj: Penn State ME481, trieda Passenger Small, https://www.me.psu.edu/sommer/me481/notes_07_04.docx" },
     "body.inertiaYaw": { "label": "zotrvačnosť pri otáčaní", "value": 1650, "unit": "kg·m²", "estimate": "Penn State ME481 prepočítané na hmotnosť a rázvor. Zdroj: Penn State ME481, trieda Passenger Small, https://www.me.psu.edu/sommer/me481/notes_07_04.docx" },
+    "body.clearance": { "label": "svetlá výška", "value": 0.155, "unit": "m", "source": "Rozhodnutie režiséra z 2026-12-27 (CLAUDE.md, Rozhodnutia): svetlá výška 155 mm, prvá verzia podľa https://autoboom.co.il/en/catalog/cars/renault/thalia/1-generation/sedan/44419" },
+    "body.groundFriction": { "label": "trenie spodku o zem", "value": 0.4, "unit": "–", "estimate": "odhad, bez zdroja" },
     "aero.cd": { "label": "súčiniteľ odporu vzduchu", "value": 0.35, "unit": "–", "source": "Clio Sedan 2005 (rovnaká karoséria), https://www.fichacompleta.com.br/en/carros/renault/clio-sedan-expression-1-0-16v-2005" },
     "aero.area": { "label": "čelná plocha auta", "value": 1.97, "unit": "m²", "source": "Clio Sedan 2005 (rovnaká karoséria), https://www.fichacompleta.com.br/en/carros/renault/clio-sedan-expression-1-0-16v-2005" },
     "aero.airDensity": { "label": "hustota vzduchu", "value": 1.204, "unit": "kg/m³", "source": "Suchý vzduch pri 20 °C a 1013 hPa" },
@@ -19,7 +21,7 @@
     "wheel.unsprungRear": { "label": "neodpružená hmotnosť vzadu", "value": 32, "unit": "kg", "estimate": "koleso, náboj, brzda a časť ramena" },
     "wheel.inertia": { "label": "zotrvačnosť kolesa", "value": 0.8, "unit": "kg·m²", "estimate": "14″ koleso s kotúčom" },
     "susp.springFront": { "label": "tuhosť pružín vpredu", "value": 17700, "unit": "N/m", "estimate": "na kolese, vlastná frekvencia 1.25 a 1.45 Hz (vpredu a vzadu)" },
-    "susp.springRear": { "label": "tuhosť pružín vzadu", "value": 14600, "unit": "N/m", "estimate": "na kolese, vlastná frekvencia 1.25 a 1.45 Hz (vpredu a vzadu)" },
+    "susp.springRear": { "label": "tuhosť pružín vzadu", "value": 15300, "unit": "N/m", "estimate": "na kolese, vlastná frekvencia 1.25 Hz vpredu a 1.48 Hz vzadu (pri 14600 N/m bolo 1.45 Hz, 1.45·√(15300/14600) = 1.484 Hz); vzadu pritvrdené zo 14600 N/m podľa rozhodnutia režiséra z 2026-12-27" },
     "susp.bumpFront": { "label": "tlmenie pri stlačení vpredu", "value": 1000, "unit": "N·s/m", "estimate": "pomerné tlmenie asi 0.22" },
     "susp.bumpRear": { "label": "tlmenie pri stlačení vzadu", "value": 800, "unit": "N·s/m", "estimate": "pomerné tlmenie asi 0.22" },
     "susp.reboundFront": { "label": "tlmenie pri odpružení vpredu", "value": 1900, "unit": "N·s/m", "estimate": "pomerné tlmenie asi 0.42" },
@@ -32,6 +34,10 @@
     "susp.stopDamping": { "label": "tlmenie dorazu pruženia", "value": 4000, "unit": "N·s/m", "estimate": "asi 30 % kritického tlmenia gumového dorazu" },
     "tyre.radius": { "label": "polomer pneumatiky", "value": 0.2916, "unit": "m", "source": "Výpočet z rozmeru pneumatiky 175/65 R14. Zadanie projektu, časť 7 Referenčné auto (zadanie-offroad-v2.md); zdroje, ktoré zadanie uvádza: https://autoboom.co.il/en/catalog/cars/renault/thalia/1-generation-restyling-2/sedan/44405 a https://autoboom.co.il/en/catalog/cars/renault/thalia/1-generation/sedan/44419. Avto magazin, test Renault Thalia 1.4 16V RT, 2001, https://avto-magazin.metropolitan.si/avtomobilski-testi/renault-thalia-14-16v-rt/" },
     "tyre.width": { "label": "šírka pneumatiky", "value": 0.175, "unit": "m", "source": "rozmer pneumatiky 175/65 R14" },
+    "tyre.pressure": { "label": "tlak v pneumatikách", "value": 2.2, "unit": "bar", "estimate": "bežné hustenie malého auta" },
+    "tyre.pressureNominal": { "label": "tlak, pri ktorom platí tuhosť pneumatiky", "value": 2.2, "unit": "bar", "estimate": "odhad, pri tomto tlaku platí zvislá tuhosť pneumatiky" },
+    "tyre.carcassShare": { "label": "podiel tuhosti samotnej gumy", "value": 0.15, "unit": "–", "estimate": "odhad, zvyšok tuhosti pridáva vzduch v pneumatike" },
+    "tyre.rollingPressureExponent": { "label": "vplyv tlaku na valivý odpor", "value": 0.4, "unit": "–", "estimate": "odhad, bez zdroja" },
     "tyre.verticalStiffness": { "label": "zvislá tuhosť pneumatiky", "value": 190000, "unit": "N/m", "estimate": "bežné pri 2.2 bar" },
     "tyre.verticalDamping": { "label": "zvislé tlmenie pneumatiky", "value": 300, "unit": "N·s/m", "estimate": "asi 5 % kritického" },
     "tyre.friction": { "label": "priľnavosť pneumatiky", "value": 1.12, "unit": "–", "estimate": "ladené na brzdnú dráhu 43.2 m. Zdroj: Avto magazin, test Renault Thalia 1.4 16V RT, 2001, https://avto-magazin.metropolitan.si/avtomobilski-testi/renault-thalia-14-16v-rt/" },
@@ -83,7 +89,12 @@
     "drive.shareFL": { "label": "podiel pohonu vpredu vľavo", "value": 0.5, "unit": "–", "source": "Zadanie projektu, časť 7 Referenčné auto (zadanie-offroad-v2.md); predný náhon s otvoreným diferenciálom" },
     "drive.shareFR": { "label": "podiel pohonu vpredu vpravo", "value": 0.5, "unit": "–", "source": "Zadanie projektu, časť 7 Referenčné auto (zadanie-offroad-v2.md); predný náhon s otvoreným diferenciálom" },
     "drive.shareRL": { "label": "podiel pohonu vzadu vľavo", "value": 0, "unit": "–", "source": "Zadanie projektu, časť 7 Referenčné auto (zadanie-offroad-v2.md); predný náhon s otvoreným diferenciálom" },
-    "drive.shareRR": { "label": "podiel pohonu vzadu vpravo", "value": 0, "unit": "–", "source": "Zadanie projektu, časť 7 Referenčné auto (zadanie-offroad-v2.md); predný náhon s otvoreným diferenciálom" }
+    "drive.shareRR": { "label": "podiel pohonu vzadu vpravo", "value": 0, "unit": "–", "source": "Zadanie projektu, časť 7 Referenčné auto (zadanie-offroad-v2.md); predný náhon s otvoreným diferenciálom" },
+    "winch.range": { "label": "dosah navijaka", "value": 5, "unit": "m", "source": "Zadanie projektu, časť 5 (zadanie-offroad-v2.md): navijak sa dá pripnúť na strom do 5 m od auta; dosah je nastaviteľný" },
+    "winch.maxForce": { "label": "najväčší ťah navijaka", "value": 12000, "unit": "N", "estimate": "odhad, malý elektrický navijak" },
+    "winch.speed": { "label": "rýchlosť navíjania", "value": 0.12, "unit": "m/s", "estimate": "odhad, bez zdroja" },
+    "winch.stiffness": { "label": "tuhosť lana", "value": 60000, "unit": "N/m", "estimate": "odhad, bez zdroja" },
+    "winch.damping": { "label": "tlmenie lana", "value": 3000, "unit": "N·s/m", "estimate": "odhad, bez zdroja" }
   },
   "tables": {
     "engine.torque": {

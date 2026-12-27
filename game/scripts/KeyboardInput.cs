@@ -36,6 +36,20 @@ public partial class KeyboardInput : Node
         return Map(Input.IsPhysicalKeyPressed);
     }
 
+    // Smer zmeny tlaku v pneumatikách: −1 pri držaní V (upúšťa), +1 pri držaní F (dofukuje), inak 0. Rovnaké podmienky ako Read.
+    public int PressureDirection()
+    {
+        if (!HasKeyboardFocus() || _waitForRelease)
+        {
+            return 0;
+        }
+
+        return MapPressure(Input.IsPhysicalKeyPressed);
+    }
+
+    // Čisté mapovanie V a F na smer tlaku; keď sú obe alebo žiadna, smer je 0.
+    public static int MapPressure(Func<Key, bool> isPressed) => (isPressed(Key.F) ? 1 : 0) - (isPressed(Key.V) ? 1 : 0);
+
     // Čisté mapovanie kláves na povely; isPressed hovorí, či je klávesa stlačená. Vďaka tomu sa dá overiť bez okna.
     public static DriverCommands Map(Func<Key, bool> isPressed)
     {

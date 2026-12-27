@@ -204,6 +204,8 @@ public partial class ChaseCamera : Camera3D
     {
         var query = PhysicsRayQueryParameters3D.Create(from, to);
         query.Exclude = new Godot.Collections.Array<Rid> { _car.GetRid() };
+        // Stromy kameru neposúvajú: lúč vidí iba vrstvu 1 (zem, steny, prekážky).
+        query.CollisionMask = 1;
         var hit = GetWorld3D().DirectSpaceState.IntersectRay(query);
         if (hit.Count == 0)
         {

@@ -12,8 +12,8 @@ namespace Kontraband.Game;
 public partial class SelfTest : Node
 {
     private const double TickSeconds = 0.01;
-    // Celá skúška je asi 140 s simulácie; poistka je s rezervou, aby sa dlhší scenár nezastavil uprostred.
-    private const int MaxTicks = 20000;
+    // Celá skúška je asi 320 s simulácie (s lesom, blatom a vyslobodením); päť ťahov navijaka naplno pridá asi 220 s, poistka 600 s má rezervu.
+    private const int MaxTicks = 60000;
     private const double KilometresPerHour = 1 / 3.6;
     private const string SedanSection = TuningStore.VehicleSection;
     private const string DriverSection = TuningStore.DriverSection;
@@ -37,7 +37,7 @@ public partial class SelfTest : Node
     public override void _Ready()
     {
         _main = GetParent<Main>();
-        Car.CommandSource = () => _command;
+        Car.CommandSource = CurrentCommand;
         _routines.Push(RunAll());
     }
 
@@ -89,6 +89,7 @@ public partial class SelfTest : Node
         yield return StandStill();
         CheckKeyboard();
         CheckKeyMapping();
+        CheckStationKeys();
         yield return WheelVisual();
         yield return Launch();
         yield return HitWall();
@@ -113,6 +114,7 @@ public partial class SelfTest : Node
         yield return PanelsUpdate();
         yield return PanelInput();
         yield return PanelSave();
+        yield return ForestAndMud();
         yield return Totals();
     }
 
@@ -191,6 +193,27 @@ public partial class SelfTest : Node
         var sides = KeyboardInput.Map(pressed => pressed is Key.A or Key.D);
         bool pedals = both.Throttle == 1 && both.Brake == 1 && sides.Steer == 0;
         Check(pedals, "Klávesy: W+S a A+D", $"W+S: plyn {both.Throttle}, brzda {both.Brake} (1 a 1); A+D: volant {sides.Steer} (0)");
+    }
+
+    // Klávesy 1 až 9 a 0 vyberajú stanice 1 až 10, ostatné klávesy nevyberajú nič.
+    private void CheckStationKeys()
+    {
+        var expected = new (Key Key, int Index)[] { (Key.Key1, 0), (Key.Key9, 8), (Key.Key0, 9), (Key.A, -1) };
+        var wrong = new List<string>();
+        foreach (var (key, index) in expected)
+        {
+            int actual = Main.StationIndexFor(key);
+            if (actual != index)
+            {
+                wrong.Add($"{key}: {actual} (má byť {index})");
+            }
+        }
+
+        bool count = TestTrack.Stations.Count == 10;
+        Check(wrong.Count == 0 && count, "Klávesy: stanice 1 až 9 a 0",
+            wrong.Count == 0 && count
+                ? $"klávesy 1, 9 a 0 vyberajú stanice 0, 8 a 9, A nevyberá nič; staníc je {TestTrack.Stations.Count}"
+                : $"{string.Join("; ", wrong)}; staníc {TestTrack.Stations.Count} (má byť 10)");
     }
 
     private static bool SameCommands(DriverCommands a, DriverCommands b) =>

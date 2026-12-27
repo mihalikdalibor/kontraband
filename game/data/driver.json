@@ -18,7 +18,9 @@
     "camera.lookRate": { "label": "otáčanie kamery za smerom", "value": 8, "unit": "1/s", "estimate": "kamera sa otáča za smerom auta, odhad" },
     "camera.fov": { "label": "zorný uhol pri stoji", "value": 65, "unit": "°", "estimate": "zorný uhol pri stoji, odhad" },
     "camera.fovSpeedGain": { "label": "rozšírenie zorného uhla pri jazde", "value": 12, "unit": "°", "estimate": "o koľko stupňov sa zorný uhol rozšíri pri jazde, odhad" },
-    "audio.engineVolume": { "label": "hlasitosť motora", "value": 0.7, "unit": "0–1", "estimate": "hlasitosť motora, odhad" },
-    "audio.tyreVolume": { "label": "hlasitosť kolies", "value": 0.6, "unit": "0–1", "estimate": "hlasitosť kolies, odhad" }
+    "audio.engineVolume": { "label": "hlasitosť motora", "value": 0.55, "unit": "0–1", "estimate": "hlasitosť motora, odhad; znížená z 0,7, lebo motor znel hlasno" },
+    "audio.muffler": { "label": "tlmič výfuku (hranica tlmenia)", "value": 900, "unit": "Hz", "estimate": "odhad: nad touto hranicou výfuk stráca vyššie tóny; pri plnej záťaži sa hranica zdvihne o 700 Hz" },
+    "audio.tyreVolume": { "label": "hlasitosť kolies", "value": 0.6, "unit": "0–1", "estimate": "hlasitosť kolies, odhad" },
+    "service.pressureRate": { "label": "rýchlosť zmeny tlaku", "value": 0.3, "unit": "bar/s", "estimate": "odhad, o koľko sa tlak zmení za sekundu držania V alebo F" }
   }
 }

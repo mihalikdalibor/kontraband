@@ -12,11 +12,13 @@ public partial class TelemetryPanel : PanelContainer
     private const double UpdateInterval = 0.05;
     private const int WheelCount = 4;
 
-    private static readonly string[] EngineNames = ["Otáčky", "Prevod", "Spojka", "Rýchlosť", "Náklon", "Fyzika", "FPS"];
+    private static readonly string[] EngineNames =
+        ["Otáčky", "Prevod", "Spojka", "Rýchlosť", "Náklon", "Tlak v pneumatikách", "Váha na spodku", "Fyzika", "FPS"];
     private static readonly string[] WheelNames = ["PĽ", "PP", "ZĽ", "ZP"];
     private static readonly string[] WheelRowNames =
     [
-        "Zvislá sila (N)", "Pozdĺžna sila (N)", "Bočná sila (N)", "Preklz (%)", "Nasýtenie (%)", "Stlačenie (mm)", "Zaborenie (mm)",
+        "Zvislá sila (N)", "Pozdĺžna sila (N)", "Bočná sila (N)", "Preklz (%)", "Nasýtenie (%)", "Stlačenie (mm)", "Zaborenie (cm)",
+        "Tlak na zem (kPa)",
     ];
 
     private static readonly Color Amber = new(1f, 0.78f, 0.25f);
@@ -116,8 +118,10 @@ public partial class TelemetryPanel : PanelContainer
         _engineValues[2].Text = $"{ShownNumber.Fixed(vehicle.ClutchEngagement * 100, "F0")} %";
         _engineValues[3].Text = $"{ShownNumber.Fixed(vehicle.ForwardSpeed * 3.6, "F1")} km/h";
         _engineValues[4].Text = $"{ShownNumber.Fixed(vehicle.TiltDegrees, "F1")}°";
-        _engineValues[5].Text = $"{ShownNumber.Fixed(_car.PhysicsMilliseconds, "F3")} ms";
-        _engineValues[6].Text = ShownNumber.Fixed(Godot.Engine.GetFramesPerSecond(), "F0");
+        _engineValues[5].Text = $"{ShownNumber.Fixed(vehicle.TyrePressure, "F2")} bar";
+        _engineValues[6].Text = $"{ShownNumber.Fixed(vehicle.BodyGroundLoad, "F0")} N";
+        _engineValues[7].Text = $"{ShownNumber.Fixed(_car.PhysicsMilliseconds, "F3")} ms";
+        _engineValues[8].Text = ShownNumber.Fixed(Godot.Engine.GetFramesPerSecond(), "F0");
 
         for (int wheel = 0; wheel < WheelCount; wheel++)
         {
@@ -128,8 +132,8 @@ public partial class TelemetryPanel : PanelContainer
             _wheelCells[3, wheel].Text = ShownNumber.Fixed(telemetry.SlipRatio * 100, "F1");
             SetSaturation(_wheelCells[4, wheel], telemetry.Saturation);
             _wheelCells[5, wheel].Text = ShownNumber.Fixed(telemetry.SuspensionTravel * 1000, "F1");
-            // Zaborenie do podložky sa v tejto etape nemeria, preto je vždy 0.
-            _wheelCells[6, wheel].Text = "0";
+            _wheelCells[6, wheel].Text = ShownNumber.Fixed(telemetry.Sinkage * 100, "F1");
+            _wheelCells[7, wheel].Text = ShownNumber.Fixed(telemetry.GroundPressure / 1000, "F0");
         }
 
         Updates++;

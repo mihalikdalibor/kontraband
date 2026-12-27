@@ -1,6 +1,18 @@
 namespace Kontraband.Physics;
 
-public readonly record struct WheelTelemetry(double NormalForce, double LongitudinalForce, double LateralForce, double SlipRatio, double Saturation, double SuspensionTravel, double SpinRate);
+// Sinkage (m), GroundPressure (Pa), SoilResistance (N) a SoilSlipSpeed (m/s) sú na pevnom povrchu 0.
+public readonly record struct WheelTelemetry(
+    double NormalForce,
+    double LongitudinalForce,
+    double LateralForce,
+    double SlipRatio,
+    double Saturation,
+    double SuspensionTravel,
+    double SpinRate,
+    double Sinkage = 0,
+    double GroundPressure = 0,
+    double SoilResistance = 0,
+    double SoilSlipSpeed = 0);
 
 // Stred kolesa voči ťažisku v osiach auta; natočenie kladné doprava; otočenie v rozsahu 0 až 2π.
 public readonly record struct WheelPose(Vec3 LocalPosition, double SteerAngle, double SpinAngle);
@@ -12,7 +24,7 @@ public sealed class VehicleInputs
     public bool Starter;
 }
 
-public sealed class Vehicle
+public sealed partial class Vehicle
 {
     private const int WheelCount = 4;
     private const double Gravity = 9.81;
@@ -44,6 +56,7 @@ public sealed class Vehicle
     private readonly Transmission _transmission;
     private VehicleConfig _config;
     private DriveSolver _drive = new();
+    private readonly Winch _winch;
 
     private Vec3 _position;
     private Quat _orientation = Quat.Identity;
@@ -101,6 +114,9 @@ public sealed class Vehicle
         ArgumentNullException.ThrowIfNull(ground);
         _config = config;
         _ground = ground;
+        _soft = ground as DeformableGround;
+        _winch = new Winch(this);
+        _tyrePressure = config.TyrePressure;
         _engine = new Engine(config);
         _transmission = new Transmission(config);
         ApplyConfig();
@@ -109,11 +125,21 @@ public sealed class Vehicle
 
     public VehicleInputs Inputs => _inputs;
 
+    public Winch Winch => _winch;
+
+    internal VehicleConfig Config => _config;
+
     public void Configure(VehicleConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
         // Zmena výšky ťažiska posunie polohu, aby kolesá ostali na mieste.
         double cgShift = config.BodyCgHeight - _config.BodyCgHeight;
+        // Tlak nastavený cez TyrePressure ostane, kým sa v configu nezmení tyre.pressure.
+        if (config.TyrePressure != _config.TyrePressure)
+        {
+            _tyrePressure = config.TyrePressure;
+        }
+
         _config = config;
         ApplyConfig();
         _engine.SetConfig(config);
@@ -122,6 +148,8 @@ public sealed class Vehicle
         {
             _position += _orientation.Rotate(Vec3.Up) * cgShift;
         }
+
+        RefreshBodySoil();
     }
 
     public void PlaceOnGround(double x, double z, double headingRad)
@@ -143,6 +171,8 @@ public sealed class Vehicle
         Array.Clear(_saturation);
         Array.Clear(_brakeSlip);
         Array.Clear(_spinAngle);
+        ClearSoftState();
+        ClearBodyState();
         Array.Fill(_footBrakeScale, 1.0);
         // Nový riešič zahodí pamätané impulzy brzdy a spojky.
         _drive = new DriveSolver { EngineSpeed = IdleSpeed };
@@ -203,6 +233,8 @@ public sealed class Vehicle
             ApplySpring(i);
         }
 
+        BodyContacts(dt);
+        StepWinch(dt);
         ComputeBodyAcceleration();
         IntegrateWheels(dt);
         IntegrateBody(dt);
@@ -266,7 +298,18 @@ public sealed class Vehicle
             throw new ArgumentOutOfRangeException(nameof(index), index, "Index kolesa musí byť 0 až 3.");
         }
 
-        return new WheelTelemetry(_normalForce[index], _longitudinalForce[index], _lateralForce[index], _slipRatio[index], _saturation[index], _travel[index], _drive.WheelSpeed[index]);
+        return new WheelTelemetry(
+            _normalForce[index],
+            _longitudinalForce[index],
+            _lateralForce[index],
+            _slipRatio[index],
+            _saturation[index],
+            _travel[index],
+            _drive.WheelSpeed[index],
+            _sinkage[index],
+            _groundPressure[index],
+            _soilResistance[index],
+            _soilSlipSpeed[index]);
     }
 
     public WheelPose GetWheelPose(int index)
@@ -306,6 +349,7 @@ public sealed class Vehicle
         _driveShare[1] = c.DriveShareFR;
         _driveShare[2] = c.DriveShareRL;
         _driveShare[3] = c.DriveShareRR;
+        UpdateTyrePressure();
     }
 
     // Otáčky motora na voľnobehu v rad/s.
@@ -353,23 +397,29 @@ public sealed class Vehicle
         _hubOffset[i] = r;
 
         var hub = _position + r;
+        double delta = SteerAngle(i, steer);
+        // Mäkká zem kdekoľvek pod odtlačkom kolesa znamená model stĺpikov, aby sila na hranici povrchov nepreskočila.
+        if (_soft is not null && FindSoftPoint(hub, delta, out var softPoint))
+        {
+            StepWheelSoft(i, delta, dt, r, hub, softPoint);
+            return;
+        }
+
+        LeaveSoftGround(i);
         var ground = _ground.Sample(hub.X, hub.Z);
         var n = ground.Normal;
         double d = (hub.Y - ground.Height) * n.Y;
 
-        double delta = SteerAngle(i, steer);
         _steerAngle[i] = delta;
         // Koleso je disk so šírkou, nie guľa: na boku ho drží hrana, nie celý polomer.
         var axle = _right * Math.Cos(delta) - _forward * Math.Sin(delta);
-        double axleTilt = Math.Clamp(Math.Abs(axle.Dot(n)), 0, 1);
-        double halfWidth = c.TyreWidth / 2;
-        double support = (c.TyreRadius - halfWidth) * Math.Sqrt(1 - axleTilt * axleTilt) + halfWidth;
+        double support = WheelSupport(Math.Abs(axle.Dot(n)));
         double penetration = support - d;
 
         var travelVelocity = _up * _travelRate[i];
         var hubVelocity = _linearVelocity + _angularVelocity.Cross(r) + travelVelocity;
         double fz = penetration > 0
-            ? Math.Max(0, c.TyreVerticalStiffness * penetration - c.TyreVerticalDamping * hubVelocity.Dot(n))
+            ? Math.Max(0, _tyreStiffness * penetration - c.TyreVerticalDamping * hubVelocity.Dot(n))
             : 0;
 
         var f = InGroundPlane(_forward * Math.Cos(delta) + _right * Math.Sin(delta), n);
@@ -381,8 +431,22 @@ public sealed class Vehicle
         double vx = contactVelocity.Dot(f);
         double vy = contactVelocity.Dot(lateral);
         double surfaceSpeed = _drive.WheelSpeed[i] * re;
-        var tyre = TyreModel.Step(ref _tyres[i], c, fz, vx, vy, surfaceSpeed, ground.FrictionScale, dt);
+        var tyre = TyreModel.Step(ref _tyres[i], c, fz, vx, vy, surfaceSpeed, ground.FrictionScale, dt, _tyreStiffnessScale);
 
+        ApplyTyreForce(i, tyre, fz, n, f, lateral, contact, re, surfaceSpeed, vx);
+    }
+
+    // Poloha stredu kolesa nad najnižším bodom: koleso je disk so šírkou, na naklonenej osi ho drží hrana.
+    private double WheelSupport(double axleTilt)
+    {
+        double tilt = Math.Clamp(axleTilt, 0, 1);
+        double halfWidth = _config.TyreWidth / 2;
+        return (_config.TyreRadius - halfWidth) * Math.Sqrt(1 - tilt * tilt) + halfWidth;
+    }
+
+    // Silu pneumatiky pripočíta k telesu a zapíše telemetriu kolesa; spoločné pre pevnú aj mäkkú zem.
+    private void ApplyTyreForce(int i, in TyreForce tyre, double fz, Vec3 n, Vec3 f, Vec3 lateral, Vec3 contact, double re, double surfaceSpeed, double vx)
+    {
         var force = n * fz + f * tyre.Fx + lateral * tyre.Fy;
         double forceUp = force.Dot(_up);
         var forceSide = force - _up * forceUp;
@@ -517,7 +581,7 @@ public sealed class Vehicle
         double handbrake = input.Handbrake * c.BrakeHandbrakeMax;
 
         double speed = Math.Abs(ForwardSpeed) / 50;
-        double rolling = c.TyreRollingResistance * (1 + 0.5 * speed * speed);
+        double rolling = c.TyreRollingResistance * (1 + 0.5 * speed * speed) * _rollingScale;
         for (int i = 0; i < WheelCount; i++)
         {
             // ABS mení iba nožnú brzdu; ručná brzda a valenie zostávajú.

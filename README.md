@@ -4,7 +4,7 @@ Offroad simulátor zo slovensko-ukrajinského pohraničia. Je rok 2005, večer p
 
 Jadrom hry je boj s terénom: koľaje, blato, sneh, zahrabanie a vyslobodenie navijakom. Trasu si hľadáš podľa papierovej mapy a kompasu.
 
-**Stav:** etapa 2 je hotová, auto jazdí v Godote po skúšobnej dráhe. Nasleduje mäkký terén (blato a koľaje).
+**Stav:** etapa 3 je hotová. Auto jazdí po skúšobnej dráhe a po lesnej ceste s mäkkou zemou: zabára sa, vyrýva koľaje, dá sa zakopať a vytiahnuť navijakom alebo nižším tlakom v pneumatikách. Nasleduje počasie.
 
 ## Technológia
 
@@ -29,7 +29,12 @@ Ak skript Godot nenájde, zadaj cestu: `GODOT=/cesta/ku/godotu ./spusti.sh`.
 | E / Q | radenie hore / dole (R, N, 1 až 5) |
 | I | štartér |
 | 1 až 7 | rovinka, plocha s klzkou časťou, kopec 20 %, priečny svah 30 %, zráz 45°, poľná cesta, prekážky |
+| 8, 9, 0 | lesná cesta, mokrá lúka, blatová jama |
 | R | návrat na posledné stanovište |
+| V / F (podržať) | upustiť / dofúkať pneumatiky, iba v stoji |
+| Ľavé tlačidlo myši na strom | pripne navijak, strom musí byť do 5 m od háku |
+| N / X | navíjanie zapne a zastaví / odhákne navijak |
+| F5 | zarovná terén a postaví zvalené stromy |
 | C | kamera za autom / z kapoty, pravé tlačidlo myši otáča pohľad |
 | F1 | telemetria: otáčky, sily a preklz kolies |
 | F2 | ladenie všetkých parametrov za jazdy |
@@ -49,13 +54,13 @@ Treba .NET SDK 11. Godot na testy fyziky netreba.
 dotnet test Kontraband.sln
 ```
 
-Akceptačné testy aj s nameranými hodnotami (zrýchlenie, maximálna rýchlosť, brzdná dráha, státie na svahu, šmyk):
+Akceptačné testy aj s nameranými hodnotami (zrýchlenie, maximálna rýchlosť, brzdná dráha, státie na svahu, šmyk, zaborenie, koľaje, zakopanie a navijak):
 
 ```bash
 dotnet test Kontraband.sln --filter FullyQualifiedName~AcceptanceTests --logger "console;verbosity=detailed"
 ```
 
-Parametre auta sú v [`game/data/vehicles/sedan14.json`](game/data/vehicles/sedan14.json). Každý má uvedený zdroj alebo označenie, že ide o odhad.
+Parametre auta sú v [`game/data/vehicles/sedan14.json`](game/data/vehicles/sedan14.json). Povrchy a mäkká zem sú v [`game/data/surfaces.json`](game/data/surfaces.json), ovládanie, kamera a zvuk v [`game/data/driver.json`](game/data/driver.json). Každý parameter má uvedený zdroj alebo označenie, že ide o odhad.
 
 ## Dokumenty
 

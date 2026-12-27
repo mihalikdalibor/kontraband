@@ -8,3 +8,6 @@ Neimplementovať, kým nepríde ich etapa alebo ich režisér neschváli.
 - **Jazda cez kmene:** kolesá zatiaľ vnímajú iba terén, do kmeňa narazí karoséria. Na lesné prekážky v etape 5 by ich mali kolesá vedieť prekročiť.
 - **Obľúbené parametre:** v paneli ladenia vlastný krátky zoznam hodnôt, ktoré režisér mení najčastejšie.
 - **Časovač na rovinke:** ukázať 0–100 km/h a brzdnú dráhu priamo v hre.
+- **Medziplyn pri radení:** pri preradení so stlačeným plynom otáčky vyletia a spadnú, akoby vodič dával medziplyn. Režisér to 2026-12-27 nechal tak, vrátiť sa k tomu pri ladení auta.
+- **Ľahšie auto:** režisérovi pripadá auto o kúsok ťažšie, než by malo byť. Rozhodnúť až po jazdení na mäkkom teréne.
+- **Bahno na aute a na skle:** hrudky dnes iba dopadnú na zem.

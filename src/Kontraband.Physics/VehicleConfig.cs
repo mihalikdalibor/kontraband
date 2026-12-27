@@ -5,6 +5,10 @@ public sealed class VehicleConfig
     // Najdlhší krok Vehicle.Step.
     private const double MaxStep = 0.002;
 
+    // Rozsah tlaku v pneumatikách v baroch.
+    internal const double MinTyrePressure = 0.5;
+    internal const double MaxTyrePressure = 3.0;
+
     public double MassKerb { get; }
     public double MassDriver { get; }
     public double MassCargo { get; }
@@ -17,6 +21,8 @@ public sealed class VehicleConfig
     public double BodyInertiaRoll { get; }
     public double BodyInertiaPitch { get; }
     public double BodyInertiaYaw { get; }
+    public double BodyClearance { get; }
+    public double BodyGroundFriction { get; }
 
     public double AeroCd { get; }
     public double AeroArea { get; }
@@ -56,6 +62,10 @@ public sealed class VehicleConfig
     public double TyreLowSpeedDamping { get; }
     public double TyreLowSpeedLimit { get; }
     public double TyreRollingResistance { get; }
+    public double TyrePressure { get; }
+    public double TyrePressureNominal { get; }
+    public double TyreCarcassShare { get; }
+    public double TyreRollingPressureExponent { get; }
 
     public double BrakeFrontMax { get; }
     public double BrakeRearRatio { get; }
@@ -102,6 +112,12 @@ public sealed class VehicleConfig
     public double DriveShareRL { get; }
     public double DriveShareRR { get; }
 
+    public double WinchRange { get; }
+    public double WinchMaxForce { get; }
+    public double WinchSpeed { get; }
+    public double WinchStiffness { get; }
+    public double WinchDamping { get; }
+
     public IReadOnlyList<(double X, double Y)> EngineTorque { get; }
 
     public double Mass => MassKerb + MassDriver + MassCargo;
@@ -126,6 +142,8 @@ public sealed class VehicleConfig
         BodyInertiaRoll = p["body.inertiaRoll"];
         BodyInertiaPitch = p["body.inertiaPitch"];
         BodyInertiaYaw = p["body.inertiaYaw"];
+        BodyClearance = p["body.clearance"];
+        BodyGroundFriction = p["body.groundFriction"];
 
         AeroCd = p["aero.cd"];
         AeroArea = p["aero.area"];
@@ -165,6 +183,10 @@ public sealed class VehicleConfig
         TyreLowSpeedDamping = p["tyre.lowSpeedDamping"];
         TyreLowSpeedLimit = p["tyre.lowSpeedLimit"];
         TyreRollingResistance = p["tyre.rollingResistance"];
+        TyrePressure = p["tyre.pressure"];
+        TyrePressureNominal = p["tyre.pressureNominal"];
+        TyreCarcassShare = p["tyre.carcassShare"];
+        TyreRollingPressureExponent = p["tyre.rollingPressureExponent"];
 
         BrakeFrontMax = p["brake.frontMax"];
         BrakeRearRatio = p["brake.rearRatio"];
@@ -210,6 +232,13 @@ public sealed class VehicleConfig
         DriveShareFR = shares[1];
         DriveShareRL = shares[2];
         DriveShareRR = shares[3];
+
+        WinchRange = p["winch.range"];
+        WinchMaxForce = p["winch.maxForce"];
+        WinchSpeed = p["winch.speed"];
+        WinchStiffness = p["winch.stiffness"];
+        WinchDamping = p["winch.damping"];
+
         double torqueScale = EngineTorqueScale;
         EngineTorque = p.Table("engine.torque").Select(point => (point.X, point.Y * torqueScale)).ToList().AsReadOnly();
     }
@@ -253,10 +282,33 @@ public sealed class VehicleConfig
         Positive(ClutchEngageTime, "clutch.engageTime");
         Positive(ClutchReleaseTime, "clutch.releaseTime");
         Positive(GearboxShiftTime, "gearbox.shiftTime");
+        Positive(WinchRange, "winch.range");
+        Positive(WinchMaxForce, "winch.maxForce");
+        Positive(WinchStiffness, "winch.stiffness");
 
         if (!(BodyFrontShare > 0 && BodyFrontShare < 1))
         {
             throw Invalid("body.frontShare", "musí byť v intervale (0; 1)");
+        }
+
+        if (!(BodyClearance > 0 && BodyClearance <= 0.5))
+        {
+            throw Invalid("body.clearance", "musí byť v intervale (0; 0.5] m");
+        }
+
+        if (!(TyrePressure >= MinTyrePressure && TyrePressure <= MaxTyrePressure))
+        {
+            throw Invalid("tyre.pressure", "musí byť v intervale <0.5; 3.0> bar");
+        }
+
+        if (!(TyrePressureNominal >= MinTyrePressure && TyrePressureNominal <= MaxTyrePressure))
+        {
+            throw Invalid("tyre.pressureNominal", "musí byť v intervale <0.5; 3.0> bar");
+        }
+
+        if (!(TyreCarcassShare >= 0 && TyreCarcassShare < 1))
+        {
+            throw Invalid("tyre.carcassShare", "musí byť v intervale <0; 1)");
         }
 
         if (!(GearboxEfficiency > 0 && GearboxEfficiency <= 1))
@@ -305,6 +357,10 @@ public sealed class VehicleConfig
         NotNegative(ClutchLaunchRpmSpan, "clutch.launchRpmSpan");
         NotNegative(TyreVerticalDamping, "tyre.verticalDamping");
         NotNegative(TyreLowSpeedDamping, "tyre.lowSpeedDamping");
+        NotNegative(TyreRollingPressureExponent, "tyre.rollingPressureExponent");
+        NotNegative(BodyGroundFriction, "body.groundFriction");
+        NotNegative(WinchSpeed, "winch.speed");
+        NotNegative(WinchDamping, "winch.damping");
 
         if (EngineTorque.Count < 2)
         {
@@ -337,7 +393,9 @@ public sealed class VehicleConfig
             throw Invalid(bump >= rebound ? bumpKey : reboundKey, "tlmenie nápravy je pri kroku 2 ms nestabilné");
         }
 
-        double stiffness = TyreVerticalStiffness + spring + antiRoll + SuspStopStiffness;
+        // Tuhosť pneumatiky sa počíta pri 3.0 bar: najtvrdšia pneumatika je najhoršia hranica pre krok 2 ms.
+        double tyreStiffness = TyreVerticalStiffness * Math.Max(1, TyreCarcassShare + (1 - TyreCarcassShare) * MaxTyrePressure / TyrePressureNominal);
+        double stiffness = tyreStiffness + spring + antiRoll + SuspStopStiffness;
         if (stiffness * MaxStep * MaxStep / unsprung > 1)
         {
             throw Invalid("tyre.verticalStiffness", "tuhosť nápravy je pri kroku 2 ms nestabilná");

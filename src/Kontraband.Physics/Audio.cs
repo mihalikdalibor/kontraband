@@ -25,6 +25,9 @@ public sealed class EngineSynth
         (430, 120, 0.5),
     };
 
+    // Tlmič výfuku: hranica dolného priepustu (Hz) a o koľko Hz ju zvýši plná záťaž. Nekonečno znamená bez tlmiča.
+    private const double MufflerLoadShift = 700;
+
     private readonly double _sampleRate;
     private readonly double _maxFrequency;
     private readonly double _fadeStep;
@@ -32,12 +35,16 @@ public sealed class EngineSynth
     private XorshiftNoise _noise = new(Seed);
     private double _phase;
     private double _filterState;
+    private double _mufflerState;
     private double _pulseLast;
     private double _pulseBefore;
     private double _gate;
     private double _lastRpm;
     private double _lastLoad;
     private bool _started;
+
+    // Hranica tlmiča (Hz) pri nulovej záťaži. Nekonečno, 0 alebo NaN znamená, že tlmič nie je a filter sa nevolá.
+    public double MufflerCutoff { get; set; } = double.PositiveInfinity;
 
     public EngineSynth(int sampleRate)
     {
@@ -75,6 +82,9 @@ public sealed class EngineSynth
             _gate = target;
         }
 
+        // Neplatná hranica (NaN, záporná) sa berie ako bez tlmiča.
+        double muffler = MufflerCutoff;
+        bool muffled = muffler > 0 && muffler < double.PositiveInfinity;
         int count = samples.Length;
         for (int i = 0; i < count; i++)
         {
@@ -125,7 +135,17 @@ public sealed class EngineSynth
 
             double x = _filterState * (0.35 + 0.65 * l);
             _gate += Math.Clamp(target - _gate, -_fadeStep, _fadeStep);
-            samples[i] = (float)(Math.Tanh(1.2 * x) * 0.8 * _gate);
+            double output = Math.Tanh(1.2 * x) * 0.8 * _gate;
+
+            // Tlmič je až za výstupom, lebo tanh pridáva vyššie harmonické, ktoré by inak ostali. Pri plnej záťaži
+            // sa hranica zdvihne, motor je hlasnejší.
+            if (muffled)
+            {
+                _mufflerState = AudioMath.OnePole(_mufflerState, output, muffler + MufflerLoadShift * l, _sampleRate);
+                output = _mufflerState;
+            }
+
+            samples[i] = (float)output;
 
             // Fáza sa obaľuje do 0..2π, aby presnosť double zostala na celej dĺžke behu.
             _phase = (phase + AudioMath.TwoPi * f0 / _sampleRate) % AudioMath.TwoPi;

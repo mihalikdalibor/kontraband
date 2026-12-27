@@ -19,8 +19,6 @@ public sealed class TuningStore
     public const string SelfTestFileName = "ladenie-test.json";
 
     private static readonly string[] Sections = [VehicleSection, DriverSection, SurfaceSection];
-    // Poradie zodpovedá indexom povrchov v TestTrack: 0 asfalt, 1 tráva, 2 hlina, 3 klzké.
-    private static readonly string[] SurfaceKeys = ["asphalt.friction", "grass.friction", "dirt.friction", "slick.friction"];
     // Rozsahy zorného uhla (°). Súčet so pridaním pri rýchlosti môže byť až 160°, kamera ho ohraničí na 150°.
     private const int CameraFovMin = 30;
     private const int CameraFovMax = 120;
@@ -48,6 +46,7 @@ public sealed class TuningStore
         _fileName = fileName;
         Config = VehicleConfig.From(vehicle);
         Controls = ControlConfig.From(driver);
+        Soil = SoilConfig.From(surfaces);
         AddEntries(VehicleSection, vehicle);
         AddEntries(DriverSection, driver);
         AddEntries(SurfaceSection, surfaces);
@@ -56,6 +55,9 @@ public sealed class TuningStore
     public VehicleConfig Config { get; private set; }
 
     public ControlConfig Controls { get; private set; }
+
+    // Zem a povrchy; overené pri každej zmene, takže ApplyPending ju môže bez kontroly poslať do zeme.
+    public SoilConfig Soil { get; private set; }
 
     public IReadOnlyList<TuningEntry> Entries => _entries;
 
@@ -117,7 +119,7 @@ public sealed class TuningStore
     public void Report(string text, bool isError) => SetStatus(text, isError);
 
     // Volá sa z _PhysicsProcess pred autom, takže sa zmeny nedostanú do Jolt mimo kroku sveta.
-    public void ApplyPending(CarBody car, GridGround ground)
+    public void ApplyPending(CarBody car, DeformableGround ground)
     {
         if (_vehicleDirty)
         {
@@ -134,10 +136,7 @@ public sealed class TuningStore
         if (_surfacesDirty)
         {
             _surfacesDirty = false;
-            for (int i = 0; i < SurfaceKeys.Length; i++)
-            {
-                ground.SetFriction(i, _surfaces[SurfaceKeys[i]]);
-            }
+            ground.Configure(Soil);
         }
     }
 
@@ -151,6 +150,7 @@ public sealed class TuningStore
 
         Config = VehicleConfig.From(_vehicle);
         Controls = ControlConfig.From(_driver);
+        Soil = SoilConfig.From(_surfaces);
         _vehicleDirty = true;
         _controlsDirty = true;
         _surfacesDirty = true;
@@ -194,7 +194,7 @@ public sealed class TuningStore
 
         file.StoreString(json);
         file.Close();
-        SetStatus($"Uložené: {changed} zmien v {_fileName}.", false);
+        SetStatus($"Uložené zmeny: {changed}, súbor {_fileName}.", false);
         return true;
     }
 
@@ -272,7 +272,7 @@ public sealed class TuningStore
                 GD.PushWarning($"Ladenie: {problem}");
             }
 
-            SetStatus($"Načítané: {applied} hodnôt, preskočené: {problems.Count}.", problems.Count > 0);
+            SetStatus($"Načítané hodnoty: {applied}, preskočené: {problems.Count}.", problems.Count > 0);
             return true;
         }
     }
@@ -345,6 +345,7 @@ public sealed class TuningStore
 
             var config = sections.Contains(VehicleSection) ? VehicleConfig.From(_vehicle) : null;
             var controls = sections.Contains(DriverSection) ? ControlConfig.From(_driver) : null;
+            var soil = sections.Contains(SurfaceSection) ? SoilConfig.From(_surfaces) : null;
             if (config is not null)
             {
                 Config = config;
@@ -357,7 +358,12 @@ public sealed class TuningStore
                 _controlsDirty = true;
             }
 
-            _surfacesDirty |= sections.Contains(SurfaceSection);
+            if (soil is not null)
+            {
+                Soil = soil;
+                _surfacesDirty = true;
+            }
+
             return true;
         }
         catch (ArgumentException)
@@ -426,6 +432,7 @@ public sealed class TuningStore
                 _controlsDirty = true;
                 break;
             default:
+                Soil = SoilConfig.From(_surfaces);
                 _surfacesDirty = true;
                 break;
         }
@@ -472,6 +479,10 @@ public sealed class TuningStore
             case "audio.tyreVolume":
                 CheckRange(entry, value, 0, 1);
                 break;
+            case "audio.muffler":
+                // Pod 200 Hz zvuk motora takmer zmizne, nad 8 kHz tlmič nič netlmí.
+                CheckRange(entry, value, 200, 8000);
+                break;
             case "mass.cargo":
                 CheckRange(entry, value, 0, 1000);
                 break;
@@ -479,8 +490,26 @@ public sealed class TuningStore
             case "keyboard.steerLimit":
                 CheckRange(entry, value, 0, 1);
                 break;
+            case "tyre.pressure":
+            case "tyre.pressureNominal":
+                CheckRange(entry, value, 0.5, 3);
+                break;
+            case "winch.range":
+                CheckRange(entry, value, 1, 50);
+                break;
+            case "service.pressureRate":
+                CheckRange(entry, value, 0.05, 2);
+                break;
+            case "tree.strength":
+                // Kotva musí mať kladnú pevnosť, inak by navijak nepripol; najviac desaťnásobok pôvodnej hodnoty.
+                CheckRange(entry, value, 1, 10 * entry.Original);
+                break;
+            case "soil.moistureOffset":
+                CheckRange(entry, value, -1, 1);
+                break;
             default:
-                if (entry.Section == SurfaceSection)
+                // Súčinitele trenia povrchov; uhly zeme (soil.frictionAngle…) sú iné veličiny a stráži ich SoilConfig.
+                if (entry.Section == SurfaceSection && (key.EndsWith(".friction") || key.EndsWith(".frictionWet")))
                 {
                     CheckRange(entry, value, 0, 2);
                 }

@@ -52,6 +52,26 @@ public sealed class AudioTests
         return bestFreq;
     }
 
+    // Energia pásma: súčet štvorcov DFT po krokoch 100 Hz, aby sa pásma dali porovnať aj s rôznou šírkou.
+    private static double BandEnergy(ReadOnlySpan<float> x, int fromHz, int toHz)
+    {
+        double sum = 0;
+        for (int f = fromHz; f <= toHz; f += 100)
+        {
+            double m = DftMagnitude(x, f);
+            sum += m * m;
+        }
+        return sum;
+    }
+
+    private static float[] EngineWithMuffler(double rpm, double load, double seconds, double cutoff)
+    {
+        var synth = new EngineSynth(Rate) { MufflerCutoff = cutoff };
+        var buffer = new float[Samples(seconds)];
+        synth.Fill(buffer, rpm, load, true);
+        return buffer;
+    }
+
     [Fact]
     public void Engine_FundamentalFollowsRpm()
     {
@@ -133,6 +153,32 @@ public sealed class AudioTests
         for (int i = 0; i < whole.Length; i++)
             maxDiff = Math.Max(maxDiff, Math.Abs(whole[i] - chunked[i]));
         Assert.True(maxDiff <= 1e-6, $"najväčší rozdiel medzi jedným a dvoma volaniami je {maxDiff:G3}");
+    }
+
+    [Fact]
+    public void Muffler_CutsHighsKeepsLows()
+    {
+        var open = Engine(3000, 0.3, 1.0);
+        var muffled = EngineWithMuffler(3000, 0.3, 1.0, 900);
+
+        double highDrop = 10 * Math.Log10(BandEnergy(open, 2000, 8000) / BandEnergy(muffled, 2000, 8000));
+        double lowDrop = 10 * Math.Log10(BandEnergy(open, 100, 300) / BandEnergy(muffled, 100, 300));
+        Assert.True(highDrop >= 6, $"na 2–8 kHz klesne energia o {highDrop:F1} dB, treba aspoň 6 dB");
+        Assert.True(lowDrop <= 2, $"na 100–300 Hz klesne energia o {lowDrop:F1} dB, treba najviac 2 dB");
+    }
+
+    [Fact]
+    public void Muffler_OffIsIdentical()
+    {
+        var plain = Engine(3000, 0.3, 0.5);
+        var infinite = EngineWithMuffler(3000, 0.3, 0.5, double.PositiveInfinity);
+        var huge = EngineWithMuffler(3000, 0.3, 0.5, 1e9);
+
+        for (int i = 0; i < plain.Length; i++)
+        {
+            Assert.True(plain[i] == infinite[i], $"vzorka {i} s nekonečnou hranicou: {plain[i]} a {infinite[i]}");
+            Assert.True(Math.Abs(plain[i] - huge[i]) <= 1e-6, $"vzorka {i} s hranicou 1 GHz: {plain[i]} a {huge[i]}");
+        }
     }
 
     [Fact]

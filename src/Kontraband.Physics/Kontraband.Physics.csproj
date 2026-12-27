@@ -6,6 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Hra beží z Debug zostavenia; bez optimalizácie by krok sveta na mäkkej zemi trval 1.6 ms namiesto 0.2 ms. -->
+    <Optimize>true</Optimize>
   </PropertyGroup>
 
   <ItemGroup>

@@ -17,21 +17,40 @@ public partial class Main : Node3D
     private const double StartHelpSeconds = 12;
     // Radenie v jazde pre snímku: nad týmto počtom ot./min sa radí hore, ako keď hráč klepne na E.
     private const double ShotShiftRpm = 5500;
+    // Snímka s navijakom ho pripne k najbližšiemu stromu po tejto dobe (s).
+    private const double ShotWinchSeconds = 1;
+    // Najmenej (m) od auta, kde sa dá strom kliknutím vybrať; pri väčšom dosahu navijaka sa berie dosah + WinchPickMargin.
+    private const double WinchPickDistance = 12;
+    private const double WinchPickMargin = 3;
+    // Tlak sa mení iba pri pomalej jazde (m/s); rýchlejšie sa zmena odmietne.
+    private const double MaxPressureSpeed = 1.5;
 
-    // Slová za --shot za sekundami: jazda, vlavo, vpravo, kapota, predok, pomoc, telemetria, ladenie.
-    private static readonly string[] ShotWords = ["jazda", "vlavo", "vpravo", "kapota", "predok", "pomoc", "telemetria", "ladenie"];
+    // Slová za --shot za sekundami: jazda, vlavo, vpravo, kapota, predok, pomoc, telemetria, ladenie, navijak.
+    private static readonly string[] ShotWords =
+        ["jazda", "vlavo", "vpravo", "kapota", "predok", "pomoc", "telemetria", "ladenie", "navijak"];
 
     private sealed record ShotRequest(
-        string Path, int Station, double Seconds, bool Drive, double Steer, ChaseCamera.ViewMode View, bool Help, bool ShowTelemetry, bool ShowTuning);
+        string Path, int Station, double Seconds, bool Drive, double Steer, ChaseCamera.ViewMode View, bool Help, bool ShowTelemetry, bool ShowTuning, bool Winch);
 
     private ShotRequest? _shot;
     private bool _runSelfTest;
     private double _shotElapsed;
     private int _shotFrames;
     private bool _shotShiftPulse;
+    private bool _shotWinchDone;
+    // Ladiace hodnoty načítané zo súborov; ladenie ich mení za jazdy, preto ich čítame pri každom použití.
+    private ParamSet _driverParams = null!;
+    private ParamSet _surfaceParams = null!;
+    // Klik ľavým tlačidlom čaká na fyzikálny krok, kde sa vyberie strom.
+    private Vector2? _pendingClick;
     // Stanica čaká na prenesenie vo fyzikálnom kroku; mimo neho sa teleso v Jolte neprenesie a auto sa vráti na staré miesto.
     private int _pendingStation = -1;
     private int _currentStation;
+    // Zarovnanie terénu (F5) sa tiež robí vo fyzikálnom kroku, lebo auto sa pritom vracia na stanicu.
+    private bool _pendingFlatten;
+    // Verzia ladenia, s ktorou sa naposledy kreslila mapa vlhkosti, a posun vlhkosti, ktorý sa pri tom použil.
+    private int _moistureVersion;
+    private double _moistureOffset;
     private CarVisual _visual = null!;
     // Výška ťažiska a polomer kolesa, s ktorými bol vzhľad postavený; pri zmene sa postaví nanovo.
     private double _visualCg;
@@ -41,7 +60,13 @@ public partial class Main : Node3D
 
     public TestTrack Track { get; private set; } = null!;
 
-    public GridGround Ground { get; private set; } = null!;
+    public DeformableGround Ground { get; private set; } = null!;
+
+    public TerrainView Terrain { get; private set; } = null!;
+
+    public TreeStand Trees { get; private set; } = null!;
+
+    public WinchControl Winch { get; private set; } = null!;
 
     // Ladenie drží aktuálne konfigurácie; auto a kamera čerpajú z tých istých súborov.
     public TuningStore Tuning { get; private set; } = null!;
@@ -78,6 +103,8 @@ public partial class Main : Node3D
             var vehicleParams = LoadParams("res://data/vehicles/sedan14.json");
             var driverParams = LoadParams("res://data/driver.json");
             var surfaceParams = LoadParams("res://data/surfaces.json");
+            _driverParams = driverParams;
+            _surfaceParams = surfaceParams;
             Tuning = new TuningStore(vehicleParams, driverParams, surfaceParams, SavedFileFor());
             // Uložené ladenie sa načíta iba v normálnej hre; skúška a snímka vždy štartujú z pôvodných hodnôt.
             if (_shot == null && !_runSelfTest)
@@ -86,10 +113,18 @@ public partial class Main : Node3D
             }
 
             BuildEnvironment();
-            Track = new TestTrack(surfaceParams);
+            Track = new TestTrack(Tuning.Soil);
             AddChild(Track);
             Ground = Track.Ground;
+            Terrain = new TerrainView(Ground, TestTrack.ColourAt);
+            AddChild(Terrain);
+            _moistureVersion = Tuning.Version;
+            _moistureOffset = Tuning.Soil.MoistureOffset;
+            Trees = new TreeStand(ForestArea.Trees, Ground);
+            AddChild(Trees);
             BuildCar(Tuning.Controls);
+            Winch = new WinchControl(Car, Trees, Ground, _surfaceParams) { WinchRange = Config.WinchRange };
+            AddChild(Winch);
 
             Keyboard = new KeyboardInput();
             AddChild(Keyboard);
@@ -102,12 +137,14 @@ public partial class Main : Node3D
 
             Hud = new Hud(Car);
             AddChild(Hud);
+            Winch.MessageShown += Hud.ShowNotice;
 
             BuildPanels();
             if (DisplayServer.GetName() != "headless")
             {
                 Audio = new CarAudio(Car, Ground, driverParams);
                 AddChild(Audio);
+                AddChild(new MudSpray(Car, () => Config));
             }
 
             if (_shot != null)
@@ -153,12 +190,59 @@ public partial class Main : Node3D
             // Ladenie sa prenáša pred autom v tom istom kroku sveta, aby stanica aj nová výška ťažiska boli už platné.
             Tuning.ApplyPending(Car, Ground);
             RebuildVisualIfShapeChanged();
+            if (Tuning.Version != _moistureVersion)
+            {
+                _moistureVersion = Tuning.Version;
+                // Mapa sa prekresľuje iba pri zmene posunu vlhkosti, nie pri každej zmene ladenia.
+                if (Tuning.Soil.MoistureOffset != _moistureOffset)
+                {
+                    _moistureOffset = Tuning.Soil.MoistureOffset;
+                    Terrain.RefreshMoisture();
+                }
+            }
+
+            Winch.WinchRange = Config.WinchRange;
+        }
+
+        bool flattened = false;
+        if (_pendingFlatten && Car != null)
+        {
+            _pendingFlatten = false;
+            FlattenTerrain();
+            _pendingStation = _currentStation;
+            flattened = true;
         }
 
         if (_pendingStation >= 0 && Car != null)
         {
             PlaceAtStation(_pendingStation);
             _pendingStation = -1;
+        }
+
+        if (flattened)
+        {
+            Hud.ShowNotice("Terén zarovnaný");
+        }
+
+        if (Car != null)
+        {
+            if (_pendingClick is { } click)
+            {
+                _pendingClick = null;
+                TryAttachAt(click);
+            }
+
+            int direction = Keyboard.PressureDirection();
+            if (direction != 0)
+            {
+                TryChangePressure(direction, delta);
+            }
+        }
+
+        if (_shot is { Winch: true } && !_shotWinchDone && _shotElapsed >= ShotWinchSeconds)
+        {
+            _shotWinchDone = true;
+            AttachNearestForShot();
         }
     }
 
@@ -170,18 +254,43 @@ public partial class Main : Node3D
             TakeShot(_shot);
             _shot = null;
         }
+
+        // Obruč pod kurzorom sa neukazuje v snímke, aby v nej bolo iba to, čo má hráč vidieť, ani nad ovládacím panelom.
+        if (Car != null && _shot == null)
+        {
+            bool overGui = GetViewport().GuiGetHoveredControl() != null;
+            Winch.Hover(overGui ? null : Trees.Pick(Camera, GetViewport().GetMousePosition(), CarPosition(), PickDistance()));
+        }
     }
 
     // Klávesy sa čítajú podľa fyzického umiestnenia; opakovanie držaním sa ignoruje.
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (Car == null || @event is not InputEventKey { Pressed: true, Echo: false } key)
+        if (Car == null)
+        {
+            return;
+        }
+
+        // Klik sa iba zapamätá; strom sa vyberie vo fyzikálnom kroku. Pravé tlačidlo ostáva kamere.
+        if (@event is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } click)
+        {
+            // Klik mimo políčka ukončí písanie v paneli; text sa potvrdí cez FocusExited a klávesy N, X, V a F fungujú znova.
+            if (GetViewport().GuiGetFocusOwner() is LineEdit editor)
+            {
+                editor.ReleaseFocus();
+            }
+
+            _pendingClick = click.Position;
+            return;
+        }
+
+        if (@event is not InputEventKey { Pressed: true, Echo: false } key)
         {
             return;
         }
 
         var physical = key.PhysicalKeycode;
-        int index = (int)physical - (int)Key.Key1;
+        int index = StationIndexFor(physical);
         if (index >= 0 && index < TestTrack.Stations.Count)
         {
             _pendingStation = index;
@@ -199,11 +308,32 @@ public partial class Main : Node3D
             case Key.H:
                 Hud.ToggleHelp();
                 break;
+            // Nápoveda a panely sa prekrývajú v 1280 × 720, preto ich otvorenie nápovedu skryje.
             case Key.F1:
                 Telemetry.Visible = !Telemetry.Visible;
+                if (Telemetry.Visible)
+                {
+                    Hud.HideHelp();
+                }
+
                 break;
             case Key.F2:
                 TuningPanel.Visible = !TuningPanel.Visible;
+                if (TuningPanel.Visible)
+                {
+                    Hud.HideHelp();
+                }
+
+                break;
+            case Key.F5:
+                _pendingFlatten = true;
+                break;
+            // Pri písaní v paneli ladenia sa N a X nepoužijú.
+            case Key.N when !TypingInPanel:
+                Winch.ToggleWinding();
+                break;
+            case Key.X when !TypingInPanel:
+                Winch.Release();
                 break;
             case Key.F11:
                 bool full = DisplayServer.WindowGetMode() == DisplayServer.WindowMode.Fullscreen;
@@ -213,6 +343,17 @@ public partial class Main : Node3D
                 GetTree().Quit();
                 break;
         }
+    }
+
+    // Klávesy 1 až 9 sú stanice 1 až 9, 0 je stanica 10 (Key0 je v enume pred Key1); ostatné klávesy vracajú −1.
+    public static int StationIndexFor(Key key)
+    {
+        if (key >= Key.Key1 && key <= Key.Key9)
+        {
+            return (int)key - (int)Key.Key1;
+        }
+
+        return key == Key.Key0 ? 9 : -1;
     }
 
     private bool ParseArguments()
@@ -228,7 +369,7 @@ public partial class Main : Node3D
                 case "--shot":
                     if (i + 3 >= args.Length)
                     {
-                        GD.PrintErr("Použitie: --shot <súbor.png> <stanica> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [pomoc] [telemetria] [ladenie]");
+                        GD.PrintErr("Použitie: --shot <súbor.png> <stanica> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [pomoc] [telemetria] [ladenie] [navijak]");
                         return false;
                     }
 
@@ -257,7 +398,7 @@ public partial class Main : Node3D
                     i = next - 1;
                     break;
                 default:
-                    GD.PrintErr($"Neznámy argument \"{args[i]}\". Platné: --selftest, --shot <súbor.png> <stanica> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [pomoc] [telemetria] [ladenie].");
+                    GD.PrintErr($"Neznámy argument \"{args[i]}\". Platné: --selftest, --shot <súbor.png> <stanica> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [pomoc] [telemetria] [ladenie] [navijak].");
                     return false;
             }
         }
@@ -307,7 +448,8 @@ public partial class Main : Node3D
             view,
             words.Contains("pomoc"),
             words.Contains("telemetria"),
-            words.Contains("ladenie"));
+            words.Contains("ladenie"),
+            words.Contains("navijak"));
         return true;
     }
 
@@ -399,6 +541,16 @@ public partial class Main : Node3D
         BuildVisual();
     }
 
+    // Zem sa vráti k pôvodnému tvaru (koľaje lesnej cesty sa vyryjú znova), stromy sa postavia, navijak sa odháka a bloky sa prekreslia hneď.
+    public void FlattenTerrain()
+    {
+        Winch.Detach();
+        Ground.Reset();
+        ForestArea.CarveRuts(Ground);
+        Trees.RestoreAll();
+        Terrain.Flush();
+    }
+
     private void PlaceAtStation(int index)
     {
         var station = TestTrack.Stations[index];
@@ -407,6 +559,48 @@ public partial class Main : Node3D
         Camera.Snap();
         Hud.ShowStation(station.Name);
     }
+
+    // Zmena tlaku držaním V (−1, upúšťa) alebo F (+1, dofukuje). Mení sa iba v stoji; pri rýchlejšej jazde vráti false a ohlási to.
+    public bool TryChangePressure(int direction, double dt)
+    {
+        if (Car.Vehicle.LinearVelocity.Length > MaxPressureSpeed)
+        {
+            Hud.ShowNotice("Tlak sa mení iba v stoji");
+            return false;
+        }
+
+        Car.Vehicle.TyrePressure += direction * _driverParams["service.pressureRate"] * dt;
+        return true;
+    }
+
+    // Dosah výberu stromu (m) od auta: aspoň WinchPickDistance, inak dosah navijaka a WinchPickMargin.
+    private double PickDistance() => Math.Max(WinchPickDistance, Config.WinchRange + WinchPickMargin);
+
+    // Strom pod kurzorom sa vyberá až vo fyzikálnom kroku, aby pripnutie išlo spolu so zvyškom auta.
+    private void TryAttachAt(Vector2 screen)
+    {
+        if (Trees.Pick(Camera, screen, CarPosition(), PickDistance()) is { } tree)
+        {
+            Winch.TryAttach(tree);
+        }
+    }
+
+    // Snímka s navijakom: pripne sa k najbližšiemu stromu v dosahu, ak nejaký je.
+    private void AttachNearestForShot()
+    {
+        var winch = Car.Vehicle.Winch;
+        var front = GodotConvert.ToGodot(winch.HookPosition(true));
+        var rear = GodotConvert.ToGodot(winch.HookPosition(false));
+        if (Trees.NearestInReach(front, rear, Config.WinchRange) is { } tree)
+        {
+            Winch.TryAttach(tree);
+        }
+    }
+
+    private Vector3 CarPosition() => GodotConvert.ToGodot(Car.Vehicle.Position);
+
+    // Pri písaní v paneli ladenia klávesy N, X, V a F nič nerobia.
+    private bool TypingInPanel => GetViewport().GuiGetFocusOwner() is LineEdit;
 
     // Povely pre snímku: jazda je plný plyn v prvom prevode; radenie hore je jeden krok povelu nad 5500 ot./min.
     private DriverCommands ShotCommands()

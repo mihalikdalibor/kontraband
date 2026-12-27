@@ -19,6 +19,8 @@ public partial class CarBody : RigidBody3D
         (-0.90f, 0.155f), (1.30f, 0.155f), (2.20f, 0.32f), (2.20f, 0.75f), (-1.90f, 0.75f), (-1.90f, 0.30f),
     };
 
+    // Prvé dva body profilu sú spodok auta; nesú svetlú výšku z konfigurácie, ostatné sú karoséria.
+    private const int UnderbodyProfileCount = 2;
     private const float LowerHalfWidth = 0.80f;
     private static readonly Vector3 CabinSize = new(1.30f, 0.60f, 1.90f);
     private const float CabinCentreHeight = 1.05f;
@@ -61,6 +63,8 @@ public partial class CarBody : RigidBody3D
         _shaper = new ControlShaper(controls);
 
         GravityScale = 0;
+        // Auto naráža na zem, steny, prekážky (vrstva 1) aj na stromy (vrstva 2).
+        CollisionMask = 3;
         // Pri 25 m/s preletí teleso za krok sveta asi 0.25 m, čo je viac než dosah kontaktu Jolt; bez CCD preniklo do múru o 0.16 m.
         ContinuousCd = true;
         CanSleep = false;
@@ -72,7 +76,7 @@ public partial class CarBody : RigidBody3D
         CenterOfMass = Vector3.Zero;
         PhysicsMaterialOverride = new PhysicsMaterial { Friction = 0.5f, Bounce = 0.05f };
 
-        _lowerShape.Shape = new ConvexPolygonShape3D { Points = BuildLowerPoints() };
+        _lowerShape.Shape = new ConvexPolygonShape3D { Points = BuildLowerPoints(config.BodyClearance) };
         _cabinShape.Shape = new BoxShape3D { Size = CabinSize };
         AddChild(_lowerShape);
         AddChild(_cabinShape);
@@ -147,6 +151,7 @@ public partial class CarBody : RigidBody3D
     {
         ArgumentNullException.ThrowIfNull(config);
         double cgShift = config.BodyCgHeight - _config.BodyCgHeight;
+        bool clearanceChanged = config.BodyClearance != _config.BodyClearance;
         // Opakované volanie s tou istou konfiguráciou nič nezmení, takže poradie volaní nehrá rolu.
         Vehicle.Configure(config);
         _config = config;
@@ -156,6 +161,10 @@ public partial class CarBody : RigidBody3D
         float cg = (float)config.BodyCgHeight;
         _lowerShape.Position = new Vector3(0, -cg, 0);
         _cabinShape.Position = new Vector3(0, CabinCentreHeight - cg, CabinCentreZ);
+        if (clearanceChanged)
+        {
+            _lowerShape.Shape = new ConvexPolygonShape3D { Points = BuildLowerPoints(config.BodyClearance) };
+        }
 
         if (cgShift != 0 && IsInsideTree())
         {
@@ -189,6 +198,11 @@ public partial class CarBody : RigidBody3D
         _parking = true;
         SyncBodyToCore();
     }
+
+    // Automatická ručná brzda po postavení na stanicu (nie medzerník); navijak ju zruší pri pripnutí.
+    public bool AutomaticHandbrake => _parking;
+
+    public void ReleaseAutomaticHandbrake() => _parking = false;
 
     public override void _PhysicsProcess(double delta)
     {
@@ -229,6 +243,8 @@ public partial class CarBody : RigidBody3D
             Vehicle.Step(step);
         }
 
+        // Zem sa mení raz za krok sveta, až po krokoch jadra; jej čas patrí do merania kroku.
+        Vehicle.DeformGround(delta);
         double milliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         PhysicsMilliseconds = _timingStarted
             ? PhysicsMilliseconds + (milliseconds - PhysicsMilliseconds) * TimingSmoothing
@@ -367,14 +383,15 @@ public partial class CarBody : RigidBody3D
         IsFinite(Vehicle.Position) && IsFinite(Vehicle.Orientation) && IsFinite(Vehicle.LinearVelocity)
         && IsFinite(Vehicle.AngularVelocity) && double.IsFinite(Vehicle.EngineRpm);
 
-    private static Vector3[] BuildLowerPoints()
+    private static Vector3[] BuildLowerPoints(double clearance)
     {
         var points = new Vector3[LowerProfile.Length * 2];
         for (int i = 0; i < LowerProfile.Length; i++)
         {
             // Výška je nad zemou, uzol s tvarom je posunutý o −cgHeight, takže počiatok telesa je ťažisko.
-            points[2 * i] = new Vector3(-LowerHalfWidth, LowerProfile[i].H, LowerProfile[i].Z);
-            points[2 * i + 1] = new Vector3(LowerHalfWidth, LowerProfile[i].H, LowerProfile[i].Z);
+            float height = i < UnderbodyProfileCount ? (float)clearance : LowerProfile[i].H;
+            points[2 * i] = new Vector3(-LowerHalfWidth, height, LowerProfile[i].Z);
+            points[2 * i + 1] = new Vector3(LowerHalfWidth, height, LowerProfile[i].Z);
         }
 
         return points;

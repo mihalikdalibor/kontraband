@@ -23,21 +23,22 @@ Režisér (používateľ) schvaľuje a testuje, Claude vyvíja. Komunikácia, do
 ## Príkazy
 
 - `./spusti.sh`: zostaví a spustí hru (iná cesta ku Godotu: premenná `GODOT`)
-- `./spusti.sh --headless --fixed-fps 100 -- --selftest`: automatická skúška hry bez okna, asi 5 s, kód 0 = v poriadku
-- `./spusti.sh -- --shot snimka.png <stanica 1–7> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [telemetria] [ladenie] [pomoc]`: snímka z hry
+- `./spusti.sh --headless --fixed-fps 100 -- --selftest`: automatická skúška hry bez okna, asi 30 s, kód 0 = v poriadku
+- `./spusti.sh -- --shot snimka.png <stanica 1–10> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [telemetria] [ladenie] [pomoc] [navijak]`: snímka z hry
 - `dotnet build Kontraband.sln`: zostavenie, varovania sú chyby
-- `dotnet test Kontraband.sln`: všetky testy fyziky, asi 5 s
+- `dotnet test Kontraband.sln`: všetky testy fyziky, asi 8 s
 - `dotnet test Kontraband.sln --filter FullyQualifiedName~AcceptanceTests --logger "console;verbosity=detailed"`: akceptačné testy s nameranými hodnotami
 
 ## Štruktúra
 
 - `src/Kontraband.Physics/`: fyzikálne jadro bez závislostí. `Vehicle` je vstupný bod, `Step(0.001)` je jeden krok. `TyreModel` = pneumatika, `DriveSolver` = spojka, trenie motora a brzdy, `Engine`, `Transmission`, `Ground` = povrch zeme (`IGround`), `ParamSet` a `VehicleConfig` = dátový súbor a jeho kontrola.
+- Mäkká zem v jadre: `DeformableGround` = pôvodná mriežka 1 m a jemné bloky 4 × 4 m s bunkou 6,25 cm (zmena výšky, stlačenie, rozbahnenie), `SoilConfig` a `SoilState` = vlastnosti zeme podľa vlhkosti, `WheelSoil` = koleso na mäkkej zemi (stĺpiky pod kolesom; `.Deform` = odtlačok, hrabanie, valy), `Vehicle.Soft` = tlak v pneumatikách a odtlačok, `Vehicle.Body` = spodok auta na zemi, `Winch` = navijak.
 - `src/Kontraband.Physics/` ďalej obsahuje `GridGround` (výšková mriežka s trením), `Controls` (postupný nábeh ovládania) a `Audio` (syntéza zvuku), všetko bez Godotu.
-- `game/`: projekt Godot, scéna sa skladá v kóde (`scripts/Main.cs`). `CarBody` = väzba jadra na Jolt, `TestTrack` = skúšobná dráha a stanice, `ChaseCamera`, `CarVisual`, `Hud`, `TelemetryPanel`, `TuningStore` a `TuningPanel` = ladenie za jazdy, `CarAudio`, `SelfTest`.
-- `game/data/`: `vehicles/sedan14.json` (auto), `driver.json` (klávesnica, kamera, zvuk), `surfaces.json` (trenie povrchov). Každý parameter má `label` a `source` alebo `estimate`.
+- `game/`: projekt Godot, scéna sa skladá v kóde (`scripts/Main.cs`). `CarBody` = väzba jadra na Jolt, `TestTrack` = skúšobná dráha a stanice, `ChaseCamera`, `CarVisual`, `Hud`, `TelemetryPanel`, `TuningStore` a `TuningPanel` = ladenie za jazdy, `CarAudio`, `SelfTest`. Les a blato: `ForestArea` = tvar lesa, cesta, blatové jamy a miesta stromov, `TreeStand` = stromy, `TerrainView` a `shaders/` = vykreslenie zeme z jadra, `WinchControl` = ovládanie navijaka, `MudSpray` = hrudky, `SelfTest.Soil` = skúšky blata.
+- `game/data/`: `vehicles/sedan14.json` (auto), `driver.json` (klávesnica, kamera, zvuk), `surfaces.json` (trenie povrchov, mäkká zem, pevnosť stromov). Každý parameter má `label` a `source` alebo `estimate`.
 - `tests/Kontraband.Physics.Tests/`: xUnit testy, pomocník `TestCar.cs`.
 - Súradnice ako v Godote: Y hore, −Z dopredu, +X vpravo. Otočenie (heading) aj riadenie sú kladné doprava. V jadre sú `double`.
-- Fyzika auta beží 10 × 1 ms v každom kroku sveta (100 Hz). Kolesá čítajú zem cez `IGround`, Jolt rieši iba nárazy karosérie. Jadro vedie, teleso v Jolte ho nasleduje; ak sa jeho rýchlosť alebo poloha zmení inak, je to náraz a jadro zmenu prevezme.
+- Fyzika auta beží 10 × 1 ms v každom kroku sveta (100 Hz), potom raz `Vehicle.DeformGround`, ktorý zem zmení. Kolesá aj spodok na mäkkej zemi čítajú zem z jadra, Jolt rieši iba nárazy karosérie do pevných vecí (jeho zem je pod mäkkou zemou o 0,6 m nižšie). Tráva a hlina sú mäkké, ostatné povrchy pevné. Jadro vedie, teleso v Jolte ho nasleduje; ak sa jeho rýchlosť alebo poloha zmení inak, je to náraz a jadro zmenu prevezme.
 - `CarBody.PlaceAt` a `Teleport` volať iba z `_PhysicsProcess`, inak auto dostane falošný náraz.
 
 ## Rozhodnutia
@@ -50,15 +51,31 @@ Režisér (používateľ) schvaľuje a testuje, Claude vyvíja. Komunikácia, do
 | 2026-12-27 | Ťažké iterácie píše Sonnet, ostatné Haiku. |
 | 2026-12-27 | Pohotovostná hmotnosť 980 kg (plus vodič 75 kg), svetlá výška 155 mm. |
 | 2026-12-27 | Plán etapy 1 schválený. Gravitácia na svahu (ťahanie dole, prevrátenie na priečnom svahu) má vlastné testy. |
+| 2026-12-27 | Po skúške etapy 2: zvuk motora tichší a s tlmičom, zadná pružina o 5 % tuhšia (15 300 N/m). Medziplyn pri radení a hmotnosť auta zatiaľ nechať (`NAPADY.md`). |
+| 2026-12-27 | Vyslobodenie z blata: opatrne uviaznuté auto dostane von nižší tlak, auto sediace na spodku iba navijak. Prvá jama na lesnej ceste je naladená na tlak, jama na stanici 10 na navijak. |
 
 ## Stav etáp
 
 1. Fyzikálne jadro: hotové (2026-12-27)
-2. Auto v Godote: hotové (2026-12-27), čaká na skúšku režiséra za volantom
-3. Mäkký terén: –
+2. Auto v Godote: hotové (2026-12-27), režisér ho vyskúšal
+3. Mäkký terén: hotové (2026-12-27), čaká na skúšku režiséra za volantom (test 10)
 4. Počasie: –
 5. Prostredie: –
 6. Prvá misia: –
+
+### Namerané výsledky etapy 3
+
+| Skúška | Požiadavka | Výsledok |
+|---|---|---|
+| 6. Tlak a zaborenie v blate, jazda | nižší tlak = menšie zaborenie | 3,70 / 3,38 / 2,52 cm pri 2,2 / 1,5 / 0,8 bar |
+| 7. Opakovaný prejazd | koľaj sa prehlbuje, prírastky klesajú | 3,7 → 5,0 → 6,1 → 6,6 → 7,1 → 7,3 cm |
+| 8. Koľaj hlbšia než svetlá výška | auto sadne na spodok | 25 cm: stojí, spodok nesie 5,7 kN; 8 cm: prejde |
+| 10. Zahrabanie plným plynom (hra, stanica 10) | auto uviazne | 0 km/h, predné koleso 22 cm hlboko |
+| 10. Vyslobodenie navijakom (stanica 10) | auto sa dostane z jamy | jeden strom, 36 s |
+| 10. Vyslobodenie tlakom (prvá jama na lesnej ceste) | pomôže nižší tlak | spiatočka 0,29 m pri 2,2 bar, 31 m pri 0,8 bar |
+| Prejazd z blata na asfalt | bez skoku síl | najviac 14 % za 1 ms |
+| Čas fyziky na krok sveta v blate | 1 ms | 0,30 ms (notebook) |
+| Snímky za sekundu v lese (notebook, RTX 3050) | 60 | 258 až 287 za jazdy, bez vsync |
 
 ### Namerané výsledky etapy 2 (automatická skúška v Godote)
 

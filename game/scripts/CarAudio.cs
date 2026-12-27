@@ -19,7 +19,7 @@ public partial class CarAudio : Node
     private const double SlipSpeedFloor = 0.15;
 
     private readonly CarBody _car;
-    private readonly GridGround _ground;
+    private readonly DeformableGround _ground;
     private readonly ParamSet _driver;
     private readonly EngineSynth _engine = new(SampleRate);
     private readonly TyreSynth _tyres = new(SampleRate);
@@ -30,7 +30,7 @@ public partial class CarAudio : Node
     private AudioStreamGeneratorPlayback? _enginePlayback;
     private AudioStreamGeneratorPlayback? _tyrePlayback;
 
-    public CarAudio(CarBody car, GridGround ground, ParamSet driver)
+    public CarAudio(CarBody car, DeformableGround ground, ParamSet driver)
     {
         ArgumentNullException.ThrowIfNull(car);
         ArgumentNullException.ThrowIfNull(ground);
@@ -57,6 +57,8 @@ public partial class CarAudio : Node
             {
                 bool running = vehicle.EngineRunning;
                 double load = running ? vehicle.Inputs.Throttle : 0;
+                // Tlmič sa berie z ladenia pri každom naplnení, aby sa dal meniť za jazdy.
+                _engine.MufflerCutoff = _driver["audio.muffler"];
                 _engine.Fill(_engineSamples.AsSpan(0, frames), vehicle.EngineRpm, load, running);
                 FillFrames(_engineSamples, frames, _driver["audio.engineVolume"]);
                 _enginePlayback.PushBuffer(_frames.AsSpan(0, frames));

@@ -15,3 +15,17 @@ Written by `/implement` and `/fix`, one entry per run; details in `.claude/chang
 - **Source:** `.claude/plans/2026-12-27-0300-auto-v-godote.md` + zadanie-offroad-v2.md, časť 11, etapa 2
 - **Detail:** `.claude/changes/C-002.md`
 - **Summary:** Hrateľné auto na skúšobnej dráhe v Godote: väzba fyziky na Jolt, klávesnica, kamera, zvuk, telemetria a ladenie všetkých parametrov za jazdy, automatická skúška bez okna.
+
+## C-003 — Etapa 3a: mäkká zem vo fyzikálnom jadre
+- **Status:** unreviewed
+- **Date:** 2026-12-27 · **Type:** feature · **Grade:** L + hard
+- **Source:** `.claude/plans/2026-12-27-1318-makka-zem-jadro.md` + zadanie-offroad-v2.md, časť 11, etapa 3
+- **Detail:** `.claude/changes/C-003.md`
+- **Summary:** zaborenie, koľaje, hrabanie, tlak v pneumatikách, spodok auta na zemi a navijak vo fyzikálnom jadre; testy 6, 7, 8 a 10
+
+## C-004 — Etapa 3b: blato, les, navijak a tlak v hre
+- **Status:** unreviewed
+- **Date:** 2026-12-27 · **Type:** feature · **Grade:** L + hard
+- **Source:** `.claude/plans/2026-12-27-1323-blato-v-hre.md` + zadanie-offroad-v2.md, časť 11, etapa 3
+- **Detail:** `.claude/changes/C-004.md`
+- **Summary:** lesná cesta s blatovými jamami, viditeľné koľaje, navijak o strom, zmena tlaku v pneumatikách v stoji, tichší motor s tlmičom; auto sa dá utopiť aj vyslobodiť
