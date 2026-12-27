@@ -1,0 +1,15 @@
+# .NET
+bin/
+obj/
+TestResults/
+*.user
+
+# Godot
+.godot/
+.mono/
+export/
+
+# Claude Code – lokálny stav
+.claude/plans/
+.claude/harness/
+.claude/settings.local.json
