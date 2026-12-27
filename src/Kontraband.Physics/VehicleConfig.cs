@@ -40,6 +40,7 @@ public sealed class VehicleConfig
     public double SuspStopDamping { get; }
 
     public double TyreRadius { get; }
+    public double TyreWidth { get; }
     public double TyreVerticalStiffness { get; }
     public double TyreVerticalDamping { get; }
     public double TyreFriction { get; }
@@ -77,6 +78,8 @@ public sealed class VehicleConfig
     public double EngineLimiterRpm { get; }
     public double EngineStallRpm { get; }
     public double EngineStarterTorque { get; }
+    // Násobok celej krivky momentu z tabuľky engine.torque; už je v EngineTorque.
+    public double EngineTorqueScale { get; }
 
     public double ClutchMaxTorque { get; }
     public double ClutchEngageTime { get; }
@@ -146,6 +149,7 @@ public sealed class VehicleConfig
         SuspStopDamping = p["susp.stopDamping"];
 
         TyreRadius = p["tyre.radius"];
+        TyreWidth = p["tyre.width"];
         TyreVerticalStiffness = p["tyre.verticalStiffness"];
         TyreVerticalDamping = p["tyre.verticalDamping"];
         TyreFriction = p["tyre.friction"];
@@ -183,6 +187,7 @@ public sealed class VehicleConfig
         EngineLimiterRpm = p["engine.limiterRpm"];
         EngineStallRpm = p["engine.stallRpm"];
         EngineStarterTorque = p["engine.starterTorque"];
+        EngineTorqueScale = p["engine.torqueScale"];
 
         ClutchMaxTorque = p["clutch.maxTorque"];
         ClutchEngageTime = p["clutch.engageTime"];
@@ -200,11 +205,13 @@ public sealed class VehicleConfig
         GearboxRatioReverse = p["gearbox.ratioReverse"];
         GearboxFinalDrive = p["gearbox.finalDrive"];
 
-        DriveShareFL = p["drive.shareFL"];
-        DriveShareFR = p["drive.shareFR"];
-        DriveShareRL = p["drive.shareRL"];
-        DriveShareRR = p["drive.shareRR"];
-        EngineTorque = p.Table("engine.torque");
+        var shares = NormalizeDriveShares(p);
+        DriveShareFL = shares[0];
+        DriveShareFR = shares[1];
+        DriveShareRL = shares[2];
+        DriveShareRR = shares[3];
+        double torqueScale = EngineTorqueScale;
+        EngineTorque = p.Table("engine.torque").Select(point => (point.X, point.Y * torqueScale)).ToList().AsReadOnly();
     }
 
     public static VehicleConfig From(ParamSet p)
@@ -225,11 +232,13 @@ public sealed class VehicleConfig
         Positive(BodyTrackFront, "body.trackFront");
         Positive(BodyTrackRear, "body.trackRear");
         Positive(TyreRadius, "tyre.radius");
+        Positive(TyreWidth, "tyre.width");
         Positive(BodyInertiaRoll, "body.inertiaRoll");
         Positive(BodyInertiaPitch, "body.inertiaPitch");
         Positive(BodyInertiaYaw, "body.inertiaYaw");
         Positive(WheelInertia, "wheel.inertia");
         Positive(EngineInertia, "engine.inertia");
+        Positive(EngineTorqueScale, "engine.torqueScale");
         Positive(SuspSpringFront, "susp.springFront");
         Positive(SuspSpringRear, "susp.springRear");
         Positive(SuspStopStiffness, "susp.stopStiffness");
@@ -255,9 +264,25 @@ public sealed class VehicleConfig
             throw Invalid("gearbox.efficiency", "musí byť v intervale (0; 1]");
         }
 
-        if (Math.Abs(DriveShareFL + DriveShareFR + DriveShareRL + DriveShareRR - 1) > 0.001)
+        if (!(TyreWidth < 2 * TyreRadius))
         {
-            throw Invalid("drive.shareFL + drive.shareFR + drive.shareRL + drive.shareRR", "súčet musí byť 1 ± 0.001");
+            throw Invalid("tyre.width", "musí byť menšia ako dvojnásobok polomeru pneumatiky");
+        }
+
+        if (!(SteerMaxAngle > 0 && SteerMaxAngle <= 1.2))
+        {
+            throw Invalid("steer.maxAngle", "musí byť v intervale (0; 1.2] rad");
+        }
+
+        if (!(EngineStallRpm < EngineIdleRpm && EngineIdleRpm < EngineLimiterRpm))
+        {
+            throw Invalid("engine.idleRpm", "musí byť väčšie ako otáčky zhasnutia a menšie ako obmedzovač otáčok");
+        }
+
+        // Bez tejto rezervy spojka pri zábere neudrží motor nad otáčkami zhasnutia.
+        if (!(ClutchBiteRpm > EngineStallRpm + 50))
+        {
+            throw Invalid("clutch.biteRpm", "musí byť o viac ako 50 ot./min väčšie ako otáčky zhasnutia motora");
         }
 
         NotNegative(EngineFrictionBase, "engine.frictionBase");
@@ -317,6 +342,25 @@ public sealed class VehicleConfig
         {
             throw Invalid("tyre.verticalStiffness", "tuhosť nápravy je pri kroku 2 ms nestabilná");
         }
+    }
+
+    // Podiely pohonu sa ukladajú normované na súčet 1, aby sa dal meniť ktorýkoľvek jeden podiel.
+    private static double[] NormalizeDriveShares(ParamSet p)
+    {
+        string[] keys = ["drive.shareFL", "drive.shareFR", "drive.shareRL", "drive.shareRR"];
+        var values = keys.Select(key => p[key]).ToArray();
+        for (int i = 0; i < keys.Length; i++)
+        {
+            NotNegative(values[i], keys[i]);
+        }
+
+        double sum = values.Sum();
+        if (!(sum > 0))
+        {
+            throw Invalid("drive.shareFL + drive.shareFR + drive.shareRL + drive.shareRR", "súčet musí byť väčší ako 0");
+        }
+
+        return values.Select(value => value / sum).ToArray();
     }
 
     private static void Positive(double value, string key)

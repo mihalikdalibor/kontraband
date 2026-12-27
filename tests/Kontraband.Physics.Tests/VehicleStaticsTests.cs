@@ -100,4 +100,66 @@ public sealed class VehicleStaticsTests
         Assert.True(right > 1, $"X po zatočení doprava je {right:F3} m");
         Assert.InRange(right + left, -0.001, 0.001);
     }
+
+    [Fact]
+    public void AcceptedGear_KeepsGearWhenReverseRefused()
+    {
+        var v = TestCar.Create();
+        v.SetForwardSpeed(50 / 3.6, 3);
+        v.Inputs.TargetGear = -1;
+        TestCar.Run(v, 1.0);
+
+        Assert.Equal(3, v.AcceptedGear);
+    }
+
+    [Fact]
+    public void AcceptedGear_FollowsReverseAtStandstill()
+    {
+        var v = TestCar.Create();
+        v.Inputs.TargetGear = -1;
+        TestCar.Run(v, 2.0);
+
+        Assert.Equal(-1, v.AcceptedGear);
+    }
+
+    [Fact]
+    public void WheelLyingOnSide_IsCarriedOnlyByTyreWidth()
+    {
+        // Spodné kolesá nesú auto hranou šírky pneumatiky (0.0875 m od náboja), nie celým polomerom.
+        var clear = LyingOnSide(0.15);
+        for (int i = 0; i < 4; i++)
+            Assert.Equal(0.0, clear.GetWheel(i).NormalForce);
+
+        var touching = LyingOnSide(0.05);
+        Assert.True(touching.GetWheel(1).NormalForce > 0, "spodné pravé predné koleso sa nedotýka zeme");
+        Assert.True(touching.GetWheel(3).NormalForce > 0, "spodné pravé zadné koleso sa nedotýka zeme");
+        Assert.Equal(0.0, touching.GetWheel(0).NormalForce);
+        Assert.Equal(0.0, touching.GetWheel(2).NormalForce);
+    }
+
+    [Fact]
+    public void SmallCamber_ChangesLoadLittle()
+    {
+        // Pri státí na rovine je náklon nulový: šírka pneumatiky tu nesmie meniť zaťaženie kolies.
+        var wide = TestCar.Create();
+        var thin = TestCar.Create(overrides: ("tyre.width", 0.01));
+        for (int i = 0; i < 4; i++)
+        {
+            double reference = thin.GetWheel(i).NormalForce;
+            Assert.True(reference > 0, $"koleso {i} nemá záťaž");
+            Assert.InRange(wide.GetWheel(i).NormalForce, reference * 0.995, reference * 1.005);
+        }
+    }
+
+    // Auto na rovine, otočené o 90° okolo osi vpred; výška náboja spodných predných kolies je hubHeight.
+    private static Vehicle LyingOnSide(double hubHeight)
+    {
+        const double frontTrack = 1.406;
+        var v = new Vehicle(TestCar.Load(), new PlaneGround());
+        v.PlaceOnGround(0, 0, 0);
+        v.Orientation = Quat.FromAxisAngle(new Vec3(0, 0, -1), Math.PI / 2);
+        v.Position = new Vec3(0, hubHeight + frontTrack / 2, 0);
+        v.Step(TestCar.Dt);
+        return v;
+    }
 }

@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Kontraband.Physics;
 
-public sealed record ParamInfo(string Key, double Value, string Unit, string? Source, string? Estimate);
+public sealed record ParamInfo(string Key, string Label, double Value, string Unit, string? Source, string? Estimate);
 
 public sealed class ParamSet
 {
@@ -95,6 +95,7 @@ public sealed class ParamSet
             throw Malformed(key, "chýba číselná hodnota \"value\"");
         }
 
+        var label = ReadString(element, "label") ?? "";
         var unit = ReadString(element, "unit") ?? throw Malformed(key, "chýba textová \"unit\"");
         var source = ReadString(element, "source");
         var estimate = ReadString(element, "estimate");
@@ -104,7 +105,7 @@ public sealed class ParamSet
         }
 
         _order.Add(key);
-        _params[key] = new ParamInfo(key, value, unit, source, estimate);
+        _params[key] = new ParamInfo(key, label, value, unit, source, estimate);
     }
 
     private static IReadOnlyList<(double X, double Y)> ReadTable(string key, JsonElement element)

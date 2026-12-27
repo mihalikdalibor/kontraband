@@ -24,7 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="../../data/**/*" LinkBase="data" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../game/data/**/*" LinkBase="data" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

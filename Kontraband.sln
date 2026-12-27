@@ -11,6 +11,10 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Kontraband.Physics.Tests", "tests\Kontraband.Physics.Tests\Kontraband.Physics.Tests.csproj", "{B06C07D1-8788-446E-854B-7DA75BA5F7D0}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "game", "game", "{AE49D761-A782-2099-29A5-159B937B43CB}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Kontraband.Game", "game\Kontraband.Game.csproj", "{D1D2D076-0E26-4061-986E-E1EC0409FB8D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -45,6 +49,18 @@ Global
 		{B06C07D1-8788-446E-854B-7DA75BA5F7D0}.Release|x64.Build.0 = Release|Any CPU
 		{B06C07D1-8788-446E-854B-7DA75BA5F7D0}.Release|x86.ActiveCfg = Release|Any CPU
 		{B06C07D1-8788-446E-854B-7DA75BA5F7D0}.Release|x86.Build.0 = Release|Any CPU
+		{D1D2D076-0E26-4061-986E-E1EC0409FB8D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D1D2D076-0E26-4061-986E-E1EC0409FB8D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D1D2D076-0E26-4061-986E-E1EC0409FB8D}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{D1D2D076-0E26-4061-986E-E1EC0409FB8D}.Debug|x64.Build.0 = Debug|Any CPU
+		{D1D2D076-0E26-4061-986E-E1EC0409FB8D}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{D1D2D076-0E26-4061-986E-E1EC0409FB8D}.Debug|x86.Build.0 = Debug|Any CPU
+		{D1D2D076-0E26-4061-986E-E1EC0409FB8D}.Release|Any CPU.ActiveCfg = Debug|Any CPU
+		{D1D2D076-0E26-4061-986E-E1EC0409FB8D}.Release|Any CPU.Build.0 = Debug|Any CPU
+		{D1D2D076-0E26-4061-986E-E1EC0409FB8D}.Release|x64.ActiveCfg = Debug|Any CPU
+		{D1D2D076-0E26-4061-986E-E1EC0409FB8D}.Release|x64.Build.0 = Debug|Any CPU
+		{D1D2D076-0E26-4061-986E-E1EC0409FB8D}.Release|x86.ActiveCfg = Debug|Any CPU
+		{D1D2D076-0E26-4061-986E-E1EC0409FB8D}.Release|x86.Build.0 = Debug|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -52,5 +68,6 @@ Global
 	GlobalSection(NestedProjects) = preSolution
 		{79036B7D-2B6E-4A7B-95C9-33D12327F2CC} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{B06C07D1-8788-446E-854B-7DA75BA5F7D0} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{D1D2D076-0E26-4061-986E-E1EC0409FB8D} = {AE49D761-A782-2099-29A5-159B937B43CB}
 	EndGlobalSection
 EndGlobal

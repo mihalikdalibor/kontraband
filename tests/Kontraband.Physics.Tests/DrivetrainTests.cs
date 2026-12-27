@@ -174,10 +174,10 @@ public sealed class DrivetrainTests
         v.Inputs.Handbrake = 1;
         v.Inputs.TargetGear = 1;
 
-        // Zhasnutie živou zmenou konfigurácie: stallRpm nad voľnobeh.
-        v.Configure(TestCar.Load(("engine.stallRpm", 1000)));
+        // Zhasnutie živou zmenou konfigurácie: pri desatinovom momente motor nedokáže prekonať vlastné trenie.
+        v.Configure(TestCar.Load(("engine.torqueScale", 0.01)));
         TestCar.Run(v, 10.0, (veh, _) => !veh.EngineRunning);
-        Assert.False(v.EngineRunning, "motor sa pri stallRpm 1000 nezhasol");
+        Assert.False(v.EngineRunning, "motor s torqueScale 0.01 sa nezhasol");
         v.Configure(TestCar.Load());
 
         // Zhasnutý motor v zaradenej jednotke drží auto na ručnej brzde a po jej uvoľnení.
@@ -230,5 +230,39 @@ public sealed class DrivetrainTests
 
         Assert.False(t.IsShifting, "radenie sa neskončilo");
         Assert.Equal(3, t.Gear);
+    }
+
+    // Prírastok rýchlosti za 1 s plného plynu na 3. prevode pri 60 km/h.
+    private static double ThirdGearGain(params (string Key, double Value)[] overrides)
+    {
+        var v = TestCar.Create(overrides: overrides);
+        v.SetForwardSpeed(60 / 3.6, 3);
+        v.Inputs.TargetGear = 3;
+        v.Inputs.Throttle = 1;
+        double before = v.ForwardSpeed;
+        TestCar.Run(v, 1.0);
+        return v.ForwardSpeed - before;
+    }
+
+    [Fact]
+    public void TorqueScale_ScalesAcceleration()
+    {
+        double baseline = ThirdGearGain(("engine.torqueScale", 1.0));
+        double scaled = ThirdGearGain(("engine.torqueScale", 1.2));
+
+        Assert.True(baseline > 0, $"základný prírastok je {baseline:F3} m/s");
+        Assert.True(scaled >= baseline * 1.15,
+            $"pri torqueScale 1.2 je prírastok {scaled:F3} m/s, základný {baseline:F3} m/s");
+    }
+
+    [Fact]
+    public void GearboxEfficiency_ReducesAcceleration()
+    {
+        double full = ThirdGearGain(("gearbox.efficiency", 1.0));
+        double lossy = ThirdGearGain(("gearbox.efficiency", 0.94));
+
+        Assert.True(full > 0, $"prírastok pri účinnosti 1.0 je {full:F3} m/s");
+        double ratio = lossy / full;
+        Assert.InRange(ratio, 0.88, 0.96);
     }
 }

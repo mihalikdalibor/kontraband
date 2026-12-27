@@ -2,6 +2,9 @@ namespace Kontraband.Physics;
 
 public readonly record struct WheelTelemetry(double NormalForce, double LongitudinalForce, double LateralForce, double SlipRatio, double Saturation, double SuspensionTravel, double SpinRate);
 
+// Stred kolesa voči ťažisku v osiach auta; natočenie kladné doprava; otočenie v rozsahu 0 až 2π.
+public readonly record struct WheelPose(Vec3 LocalPosition, double SteerAngle, double SpinAngle);
+
 public sealed class VehicleInputs
 {
     public double Throttle, Brake, Handbrake, Steer;
@@ -21,6 +24,7 @@ public sealed class Vehicle
     private const int MinGear = -1;
     private const int MaxGear = 5;
     private const double RadToRpm = 30 / Math.PI;
+    private const double TwoPi = 2 * Math.PI;
     // Spiatočka sa nezaradí, keď auto ide vpred rýchlejšie než toto (m/s).
     private const double ReverseGuardSpeed = 1.5;
     // Jazdný prevod sa nezaradí, keď auto ide vzad rýchlejšie než toto (m/s); pri rozjazde vzad do kopca je bežné.
@@ -87,6 +91,10 @@ public sealed class Vehicle
     // Sklz pre ABS: pri brzdení záporný aj pri jazde vzad.
     private readonly double[] _brakeSlip = new double[WheelCount];
 
+    // Pre vizuál: natočenie z posledného kroku a otočenie, ktoré sa vynuluje pri PlaceOnGround.
+    private readonly double[] _steerAngle = new double[WheelCount];
+    private readonly double[] _spinAngle = new double[WheelCount];
+
     public Vehicle(VehicleConfig config, IGround ground)
     {
         ArgumentNullException.ThrowIfNull(config);
@@ -134,6 +142,7 @@ public sealed class Vehicle
         Array.Clear(_slipRatio);
         Array.Clear(_saturation);
         Array.Clear(_brakeSlip);
+        Array.Clear(_spinAngle);
         Array.Fill(_footBrakeScale, 1.0);
         // Nový riešič zahodí pamätané impulzy brzdy a spojky.
         _drive = new DriveSolver { EngineSpeed = IdleSpeed };
@@ -198,6 +207,7 @@ public sealed class Vehicle
         IntegrateWheels(dt);
         IntegrateBody(dt);
         StepDrive(input, dt);
+        UpdateSpin(dt);
     }
 
     public Vec3 Position
@@ -242,6 +252,9 @@ public sealed class Vehicle
 
     public int Gear => _transmission.Gear;
 
+    // Prevod, ktorý prevodovka naozaj prijala; odmietnutý povel ho nezmení.
+    public int AcceptedGear => _acceptedGear;
+
     public bool IsShifting => _transmission.IsShifting;
 
     public double ClutchEngagement => _transmission.Engagement;
@@ -254,6 +267,17 @@ public sealed class Vehicle
         }
 
         return new WheelTelemetry(_normalForce[index], _longitudinalForce[index], _lateralForce[index], _slipRatio[index], _saturation[index], _travel[index], _drive.WheelSpeed[index]);
+    }
+
+    public WheelPose GetWheelPose(int index)
+    {
+        if ((uint)index >= WheelCount)
+        {
+            throw new ArgumentOutOfRangeException(nameof(index), index, "Index kolesa musí byť 0 až 3.");
+        }
+
+        var rest = _wheelRest[index];
+        return new WheelPose(new Vec3(rest.X, rest.Y + _travel[index], rest.Z), _steerAngle[index], _spinAngle[index]);
     }
 
     private void ApplyConfig()
@@ -332,7 +356,15 @@ public sealed class Vehicle
         var ground = _ground.Sample(hub.X, hub.Z);
         var n = ground.Normal;
         double d = (hub.Y - ground.Height) * n.Y;
-        double penetration = c.TyreRadius - d;
+
+        double delta = SteerAngle(i, steer);
+        _steerAngle[i] = delta;
+        // Koleso je disk so šírkou, nie guľa: na boku ho drží hrana, nie celý polomer.
+        var axle = _right * Math.Cos(delta) - _forward * Math.Sin(delta);
+        double axleTilt = Math.Clamp(Math.Abs(axle.Dot(n)), 0, 1);
+        double halfWidth = c.TyreWidth / 2;
+        double support = (c.TyreRadius - halfWidth) * Math.Sqrt(1 - axleTilt * axleTilt) + halfWidth;
+        double penetration = support - d;
 
         var travelVelocity = _up * _travelRate[i];
         var hubVelocity = _linearVelocity + _angularVelocity.Cross(r) + travelVelocity;
@@ -340,12 +372,11 @@ public sealed class Vehicle
             ? Math.Max(0, c.TyreVerticalStiffness * penetration - c.TyreVerticalDamping * hubVelocity.Dot(n))
             : 0;
 
-        double delta = SteerAngle(i, steer);
         var f = InGroundPlane(_forward * Math.Cos(delta) + _right * Math.Sin(delta), n);
         var lateral = f.Cross(n);
         var contact = r - n * d;
         var contactVelocity = _linearVelocity + _angularVelocity.Cross(contact) + travelVelocity;
-        double re = c.TyreRadius - Math.Clamp(penetration, 0, MaxEffectivePenetration) / 3;
+        double re = support - Math.Clamp(penetration, 0, MaxEffectivePenetration) / 3;
 
         double vx = contactVelocity.Dot(f);
         double vy = contactVelocity.Dot(lateral);
@@ -558,6 +589,21 @@ public sealed class Vehicle
         }
 
         _drive.Step(dt, c.EngineInertia, c.WheelInertia, engineTorque, engineFriction, clutchCapacity, _gearing, _tyreTorque, _brakeCapacity);
+    }
+
+    private void UpdateSpin(double dt)
+    {
+        for (int i = 0; i < WheelCount; i++)
+        {
+            double angle = (_spinAngle[i] + _drive.WheelSpeed[i] * dt) % TwoPi;
+            if (angle < 0)
+            {
+                angle += TwoPi;
+            }
+
+            // Malé záporné číslo sa pri pripočítaní 2π môže zaokrúhliť presne na 2π.
+            _spinAngle[i] = angle >= TwoPi ? 0 : angle;
+        }
     }
 
     // Spiatočka za jazdy vpred a jazdné prevody za rýchlej jazdy vzad sa nezaradia; neutrál je vždy povolený.

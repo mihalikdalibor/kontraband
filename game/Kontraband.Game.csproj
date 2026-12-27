@@ -1,0 +1,16 @@
+<Project Sdk="Godot.NET.Sdk/4.8.0">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <RootNamespace>Kontraband.Game</RootNamespace>
+    <AssemblyName>Kontraband.Game</AssemblyName>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../src/Kontraband.Physics/Kontraband.Physics.csproj" />
+  </ItemGroup>
+
+</Project>

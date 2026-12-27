@@ -22,6 +22,9 @@ Režisér (používateľ) schvaľuje a testuje, Claude vyvíja. Komunikácia, do
 
 ## Príkazy
 
+- `./spusti.sh`: zostaví a spustí hru (iná cesta ku Godotu: premenná `GODOT`)
+- `./spusti.sh --headless --fixed-fps 100 -- --selftest`: automatická skúška hry bez okna, asi 5 s, kód 0 = v poriadku
+- `./spusti.sh -- --shot snimka.png <stanica 1–7> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [telemetria] [ladenie] [pomoc]`: snímka z hry
 - `dotnet build Kontraband.sln`: zostavenie, varovania sú chyby
 - `dotnet test Kontraband.sln`: všetky testy fyziky, asi 5 s
 - `dotnet test Kontraband.sln --filter FullyQualifiedName~AcceptanceTests --logger "console;verbosity=detailed"`: akceptačné testy s nameranými hodnotami
@@ -29,9 +32,13 @@ Režisér (používateľ) schvaľuje a testuje, Claude vyvíja. Komunikácia, do
 ## Štruktúra
 
 - `src/Kontraband.Physics/`: fyzikálne jadro bez závislostí. `Vehicle` je vstupný bod, `Step(0.001)` je jeden krok. `TyreModel` = pneumatika, `DriveSolver` = spojka, trenie motora a brzdy, `Engine`, `Transmission`, `Ground` = povrch zeme (`IGround`), `ParamSet` a `VehicleConfig` = dátový súbor a jeho kontrola.
-- `data/vehicles/sedan14.json`: všetky parametre auta, každý má `source` alebo `estimate`.
+- `src/Kontraband.Physics/` ďalej obsahuje `GridGround` (výšková mriežka s trením), `Controls` (postupný nábeh ovládania) a `Audio` (syntéza zvuku), všetko bez Godotu.
+- `game/`: projekt Godot, scéna sa skladá v kóde (`scripts/Main.cs`). `CarBody` = väzba jadra na Jolt, `TestTrack` = skúšobná dráha a stanice, `ChaseCamera`, `CarVisual`, `Hud`, `TelemetryPanel`, `TuningStore` a `TuningPanel` = ladenie za jazdy, `CarAudio`, `SelfTest`.
+- `game/data/`: `vehicles/sedan14.json` (auto), `driver.json` (klávesnica, kamera, zvuk), `surfaces.json` (trenie povrchov). Každý parameter má `label` a `source` alebo `estimate`.
 - `tests/Kontraband.Physics.Tests/`: xUnit testy, pomocník `TestCar.cs`.
 - Súradnice ako v Godote: Y hore, −Z dopredu, +X vpravo. Otočenie (heading) aj riadenie sú kladné doprava. V jadre sú `double`.
+- Fyzika auta beží 10 × 1 ms v každom kroku sveta (100 Hz). Kolesá čítajú zem cez `IGround`, Jolt rieši iba nárazy karosérie. Jadro vedie, teleso v Jolte ho nasleduje; ak sa jeho rýchlosť alebo poloha zmení inak, je to náraz a jadro zmenu prevezme.
+- `CarBody.PlaceAt` a `Teleport` volať iba z `_PhysicsProcess`, inak auto dostane falošný náraz.
 
 ## Rozhodnutia
 
@@ -47,11 +54,24 @@ Režisér (používateľ) schvaľuje a testuje, Claude vyvíja. Komunikácia, do
 ## Stav etáp
 
 1. Fyzikálne jadro: hotové (2026-12-27)
-2. Auto v Godote: –
+2. Auto v Godote: hotové (2026-12-27), čaká na skúšku režiséra za volantom
 3. Mäkký terén: –
 4. Počasie: –
 5. Prostredie: –
 6. Prvá misia: –
+
+### Namerané výsledky etapy 2 (automatická skúška v Godote)
+
+| Skúška | Limit | Výsledok |
+|---|---|---|
+| Poloha auta v Jolte a v jadre pri jazde | 1 mm | 0,008 mm |
+| 0–100 km/h s klávesnicou (postupný nábeh plynu) | 10 až 13 s | 11,79 s |
+| Náraz do múru 43 km/h | auto stojí, neprejde | stojí |
+| Státie na svahu 20 % / priečnom 30 % po ustálení, 5 s | 2 mm | 0,04 mm / 0,32 mm |
+| Zráz 45° | auto sa prevráti | prevrátilo sa |
+| Čas fyziky na krok sveta (10 ms) | 1 ms | 0,2 až 0,45 ms (notebook, RTX 3050) |
+
+60 FPS na cieľovom počítači (i5-10400F, RX 6600) treba overiť tam.
 
 ### Namerané výsledky etapy 1
 

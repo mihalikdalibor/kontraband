@@ -86,12 +86,16 @@ public sealed class ParamSetTests
     [Theory]
     [InlineData("mass.kerb", 0.0)]
     [InlineData("body.frontShare", 1.2)]
-    [InlineData("drive.shareFL", 0.9)]
     [InlineData("gearbox.efficiency", 0.0)]
     [InlineData("body.frontShare", 0.0)]
     [InlineData("gearbox.efficiency", 1.5)]
     [InlineData("engine.frictionBase", -1.0)]
     [InlineData("tyre.radius", 0.0)]
+    [InlineData("tyre.width", 0.0)]
+    [InlineData("tyre.width", 0.6)]
+    [InlineData("engine.idleRpm", 99999.0)]
+    [InlineData("engine.idleRpm", 300.0)]
+    [InlineData("clutch.biteRpm", 440.0)]
     public void Config_InvalidValue_ThrowsWithKey(string key, double value)
     {
         var p = ParamSet.Parse(TestCar.SedanJson());
@@ -99,6 +103,65 @@ public sealed class ParamSetTests
 
         var ex = Assert.Throws<ArgumentException>(() => VehicleConfig.From(p));
         Assert.Contains(key, ex.Message);
+    }
+
+    [Fact]
+    public void DriveShare_Negative_ThrowsWithKey()
+    {
+        var p = ParamSet.Parse(TestCar.SedanJson());
+        p["drive.shareFL"] = -0.1;
+
+        var ex = Assert.Throws<ArgumentException>(() => VehicleConfig.From(p));
+        Assert.Contains("drive.shareFL", ex.Message);
+    }
+
+    [Fact]
+    public void DriveShare_AllZero_ThrowsWithAllKeys()
+    {
+        var p = ParamSet.Parse(TestCar.SedanJson());
+        p["drive.shareFL"] = 0.0;
+        p["drive.shareFR"] = 0.0;
+
+        var ex = Assert.Throws<ArgumentException>(() => VehicleConfig.From(p));
+        foreach (var key in new[] { "drive.shareFL", "drive.shareFR", "drive.shareRL", "drive.shareRR" })
+            Assert.Contains(key, ex.Message);
+    }
+
+    [Fact]
+    public void DriveShare_IsNormalizedToSumOne()
+    {
+        var p = ParamSet.Parse(TestCar.SedanJson());
+        p["drive.shareFL"] = 0.9;
+        p["drive.shareFR"] = 0.5;
+
+        var config = VehicleConfig.From(p);
+
+        Assert.InRange(config.DriveShareFL, 0.9 / 1.4 - 1e-9, 0.9 / 1.4 + 1e-9);
+        Assert.InRange(config.DriveShareFR, 0.5 / 1.4 - 1e-9, 0.5 / 1.4 + 1e-9);
+    }
+
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(-0.5)]
+    [InlineData(1.3)]
+    public void SteerMaxAngle_OutOfRange_ThrowsWithKey(double value)
+    {
+        var p = ParamSet.Parse(TestCar.SedanJson());
+        p["steer.maxAngle"] = value;
+
+        var ex = Assert.Throws<ArgumentException>(() => VehicleConfig.From(p));
+        Assert.Contains("steer.maxAngle", ex.Message);
+    }
+
+    [Fact]
+    public void SteerMaxAngle_AtUpperLimit_Accepted()
+    {
+        var p = ParamSet.Parse(TestCar.SedanJson());
+        p["steer.maxAngle"] = 1.2;
+
+        var config = VehicleConfig.From(p);
+
+        Assert.Equal(1.2, config.SteerMaxAngle);
     }
 
     [Theory]
@@ -114,5 +177,32 @@ public sealed class ParamSetTests
             RegexOptions.Singleline);
 
         Assert.Throws<ArgumentException>(() => { VehicleConfig.From(ParamSet.Parse(json)); });
+    }
+
+    [Fact]
+    public void AllFiles_EveryParameterHasUniqueLabel()
+    {
+        string[] files = [Path.Combine("vehicles", "sedan14.json"), "driver.json", "surfaces.json"];
+        foreach (var file in files)
+        {
+            var p = ParamSet.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "data", file)));
+            foreach (var info in p.All)
+            {
+                Assert.False(string.IsNullOrWhiteSpace(info.Label), $"{file}: {info.Key} nemá názov");
+            }
+
+            var duplicates = p.All.GroupBy(info => info.Label).Where(group => group.Count() > 1).Select(group => group.Key).ToList();
+            Assert.True(duplicates.Count == 0, $"{file}: duplicitné názvy {string.Join(", ", duplicates)}");
+        }
+    }
+
+    [Fact]
+    public void Parse_MissingLabel_GivesEmptyString()
+    {
+        const string json = "{\"name\":\"t\",\"params\":{\"mass.kerb\":{\"value\":980,\"unit\":\"kg\",\"source\":\"x\"}},\"tables\":{}}";
+
+        var p = ParamSet.Parse(json);
+
+        Assert.Equal("", p.All.Single().Label);
     }
 }

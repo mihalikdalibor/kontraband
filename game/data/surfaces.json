@@ -1,0 +1,9 @@
+{
+  "name": "povrchy",
+  "params": {
+    "asphalt.friction": { "label": "priľnavosť asfaltu", "value": 1.0, "unit": "–", "source": "Referenčný povrch (index 0); trenie pneumatiky je v sedan14.json" },
+    "grass.friction": { "label": "priľnavosť trávy", "value": 0.55, "unit": "–", "estimate": "tráva (index 1): odhad, pod kolesami kĺže skôr než na asfalte" },
+    "dirt.friction": { "label": "priľnavosť hliny", "value": 0.65, "unit": "–", "estimate": "hlina (index 2): odhad, pri prudkom brzdení sa šmýka" },
+    "slick.friction": { "label": "priľnavosť klzkého povrchu", "value": 0.3, "unit": "–", "estimate": "klzké (index 3): odhad, šmyk aj pri miernom plyne" }
+  }
+}

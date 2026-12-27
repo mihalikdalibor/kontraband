@@ -1,0 +1,24 @@
+{
+  "name": "vodič a ovládanie",
+  "params": {
+    "keyboard.throttleRise": { "label": "nábeh plynu", "value": 2.5, "unit": "1/s", "estimate": "plyn nabieha asi za 0,4 s do plna, dá sa dávkovať" },
+    "keyboard.throttleFall": { "label": "pokles plynu", "value": 5, "unit": "1/s", "estimate": "plyn sa pustí asi za 0,2 s" },
+    "keyboard.brakeRise": { "label": "nábeh brzdy", "value": 2.5, "unit": "1/s", "estimate": "brzda nabieha asi za 0,4 s, dá sa dávkovať" },
+    "keyboard.brakeFall": { "label": "pokles brzdy", "value": 6, "unit": "1/s", "estimate": "brzda sa povolí asi za 0,17 s" },
+    "keyboard.handbrakeRise": { "label": "nábeh ručnej brzdy", "value": 8, "unit": "1/s", "estimate": "ručná zaberie asi za 0,125 s" },
+    "keyboard.handbrakeFall": { "label": "pokles ručnej brzdy", "value": 12, "unit": "1/s", "estimate": "ručná sa uvoľní asi za 0,08 s" },
+    "keyboard.steerRate": { "label": "rýchlosť natáčania volantu", "value": 2.2, "unit": "1/s", "estimate": "volant od stredu na okraj asi za 0,45 s" },
+    "keyboard.steerReturnRate": { "label": "rýchlosť vracania volantu", "value": 4, "unit": "1/s", "estimate": "volant sa vracia asi za 0,25 s, rýchlejšie než sa natáča" },
+    "keyboard.steerLimit": { "label": "zapnutie obmedzenia volantu", "value": 1, "unit": "0/1", "estimate": "1 zapína obmedzenie volantu podľa rýchlosti, 0 ho vypína" },
+    "keyboard.steerLateralAccel": { "label": "obmedzenie volantu v rýchlosti", "value": 9, "unit": "m/s²", "estimate": "najväčšie bočné zrýchlenie, ktoré volant dovolí, asi 0,9 g" },
+    "keyboard.steerSlipAllowance": { "label": "rezerva natočenia na šmyk", "value": 0.15, "unit": "rad", "estimate": "rezerva natočenia na šmyk, asi 8,6°" },
+    "camera.distance": { "label": "vzdialenosť kamery za autom", "value": 5.2, "unit": "m", "estimate": "vzdialenosť kamery za autom" },
+    "camera.height": { "label": "výška kamery", "value": 1.9, "unit": "m", "estimate": "výška kamery nad zemou" },
+    "camera.followRate": { "label": "dobiehanie kamery za autom", "value": 4, "unit": "1/s", "estimate": "kamera dobieha auto, odhad" },
+    "camera.lookRate": { "label": "otáčanie kamery za smerom", "value": 8, "unit": "1/s", "estimate": "kamera sa otáča za smerom auta, odhad" },
+    "camera.fov": { "label": "zorný uhol pri stoji", "value": 65, "unit": "°", "estimate": "zorný uhol pri stoji, odhad" },
+    "camera.fovSpeedGain": { "label": "rozšírenie zorného uhla pri jazde", "value": 12, "unit": "°", "estimate": "o koľko stupňov sa zorný uhol rozšíri pri jazde, odhad" },
+    "audio.engineVolume": { "label": "hlasitosť motora", "value": 0.7, "unit": "0–1", "estimate": "hlasitosť motora, odhad" },
+    "audio.tyreVolume": { "label": "hlasitosť kolies", "value": 0.6, "unit": "0–1", "estimate": "hlasitosť kolies, odhad" }
+  }
+}
