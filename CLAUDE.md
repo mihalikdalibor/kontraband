@@ -28,10 +28,12 @@ Režisér (používateľ) schvaľuje a testuje, Claude vyvíja. Komunikácia, do
 | 2026-12-27 | Repozitár je verejný na GitHube. |
 | 2026-12-27 | ABS je prepínateľné v dátovom súbore, predvolene vypnuté. |
 | 2026-12-27 | Ťažké iterácie píše Sonnet, ostatné Haiku. |
+| 2026-12-27 | Pohotovostná hmotnosť 980 kg (plus vodič 75 kg), svetlá výška 155 mm. |
+| 2026-12-27 | Plán etapy 1 schválený. Gravitácia na svahu (ťahanie dole, prevrátenie na priečnom svahu) má vlastné testy. |
 
 ## Stav etáp
 
-1. Fyzikálne jadro: plán čaká na schválenie
+1. Fyzikálne jadro: rozpracované
 2. Auto v Godote: –
 3. Mäkký terén: –
 4. Počasie: –
