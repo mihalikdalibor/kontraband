@@ -24,7 +24,7 @@ Režisér (používateľ) schvaľuje a testuje, Claude vyvíja. Komunikácia, do
 
 - `./spusti.sh`: zostaví a spustí hru (iná cesta ku Godotu: premenná `GODOT`)
 - `./spusti.sh --headless --fixed-fps 100 -- --selftest`: automatická skúška hry bez okna, asi 40 s, kód 0 = v poriadku
-- `./spusti.sh -- --shot snimka.png <stanica 1–10> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [telemetria] [ladenie] [pomoc] [navijak] [svetla]`: snímka z hry
+- `./spusti.sh -- --shot snimka.png <stanica 1–10> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [telemetria] [ladenie] [pomoc] [navijak] [svetla] [nizka|stredna|vysoka|ultra]`: snímka z hry (bez slova stredná kvalita)
 - `dotnet build Kontraband.sln`: zostavenie, varovania sú chyby
 - `dotnet test Kontraband.sln`: všetky testy fyziky, asi 8 s
 - `dotnet test Kontraband.sln --filter FullyQualifiedName~AcceptanceTests --logger "console;verbosity=detailed"`: akceptačné testy s nameranými hodnotami
@@ -33,9 +33,9 @@ Režisér (používateľ) schvaľuje a testuje, Claude vyvíja. Komunikácia, do
 
 - `src/Kontraband.Physics/`: fyzikálne jadro bez závislostí. `Vehicle` je vstupný bod, `Step(0.001)` je jeden krok. `TyreModel` = pneumatika, `DriveSolver` = spojka, trenie motora a brzdy, `Engine`, `Transmission`, `Ground` = povrch zeme (`IGround`), `ParamSet` a `VehicleConfig` = dátový súbor a jeho kontrola.
 - Mäkká zem v jadre: `DeformableGround` = pôvodná mriežka 1 m a jemné bloky 4 × 4 m s bunkou 6,25 cm (zmena výšky, stlačenie, rozbahnenie), `SoilConfig` a `SoilState` = vlastnosti zeme podľa vlhkosti, `WheelSoil` = koleso na mäkkej zemi (stĺpiky pod kolesom; `.Deform` = odtlačok, hrabanie, valy), `Vehicle.Soft` = tlak v pneumatikách a odtlačok, `Vehicle.Body` = spodok auta na zemi, `Winch` = navijak, `DirtModel` = koľko špiny je na aute.
-- `src/Kontraband.Physics/` ďalej obsahuje `GridGround` (výšková mriežka s trením), `Controls` (postupný nábeh ovládania) a `Audio` (syntéza zvuku), všetko bez Godotu.
-- `game/`: projekt Godot, scéna sa skladá v kóde (`scripts/Main.cs`). `CarBody` = väzba jadra na Jolt, `TestTrack` = skúšobná dráha a stanice, `ChaseCamera`, `CarVisual`, `Hud`, `TelemetryPanel`, `TuningStore` a `TuningPanel` = ladenie za jazdy, `CarAudio`, `SelfTest`. Les a blato: `ForestArea` = tvar lesa, cesta, blatové jamy a miesta stromov, `TreeStand` = stromy, `TerrainView` a `shaders/` = vykreslenie zeme z jadra, `WinchControl` = ovládanie navijaka, `MudSpray` = hrudky, `SelfTest.Soil` = skúšky blata. Vzhľad: `SceneLook` = svetlo, obloha, hmla a farby z `look.json`, `GrassField` = tráva okolo kamery, `Undergrowth` = podrast, kamene a pne, `TreeSpecies` = druhy a modely stromov, `CarModel` = model auta (materiály podľa mena plochy), `CarLights` = svetlomety a zadné svetlá, `FallingLeaves` = lístie, `SelfTest.Look` = skúšky vzhľadu.
-- `game/data/`: `vehicles/sedan14.json` (auto), `driver.json` (klávesnica, kamera, zvuk), `look.json` (svetlo, hmla, farby, tráva, svetlomety, špina), `surfaces.json` (trenie povrchov, mäkká zem, pevnosť stromov). Každý parameter má `label` a `source` alebo `estimate`.
+- `src/Kontraband.Physics/` ďalej obsahuje `GridGround` (výšková mriežka s trením), `Controls` (postupný nábeh ovládania), `WindField` (vietor s poryvmi) a `Audio` (syntéza zvuku), všetko bez Godotu.
+- `game/`: projekt Godot, scéna sa skladá v kóde (`scripts/Main.cs`). `CarBody` = väzba jadra na Jolt, `TestTrack` = skúšobná dráha a stanice, `ChaseCamera`, `CarVisual`, `Hud`, `TelemetryPanel`, `TuningStore` a `TuningPanel` = ladenie za jazdy, `CarAudio`, `SelfTest`. Les a blato: `ForestArea` = tvar lesa, cesta, blatové jamy a miesta stromov, `TreeStand` = stromy, `TerrainView` a `shaders/` = vykreslenie zeme z jadra, `WinchControl` = ovládanie navijaka, `MudSpray` = hrudky, `SelfTest.Soil` = skúšky blata. Vzhľad: `SceneLook` = svetlo, obloha, hmla a farby z `look.json`, `GrassField` = tráva okolo kamery, `Undergrowth` = podrast, kamene a pne, `TreeSpecies` = druhy a modely stromov, `CarModel` = model auta (materiály podľa mena plochy), `CarLights` = svetlomety a zadné svetlá, `FallingLeaves` = lístie, `SelfTest.Look` = skúšky vzhľadu. Kvalita: `GraphicsQuality` = úrovne z `quality.json` a uložená voľba (F3), každý odberateľ má `ApplyQuality`. Živý les: `Wind` posiela vietor z jadra (`WindField`) do globálnych uniforiem, `shaders/wind.gdshaderinc` ich používa pre trávu, podrast, stromy a lístie (výpočet poryvu musí ostať rovnaký ako v `WindField.SpeedAt`), `FogPatches` = hmla v pásoch, `WheelBlur` = rozmazané disky.
+- `game/data/`: `vehicles/sedan14.json` (auto), `driver.json` (klávesnica, kamera, zvuk), `look.json` (svetlo, hmla, farby, tráva, vietor, svetlomety, špina), `quality.json` (úrovne grafiky), `surfaces.json` (trenie povrchov, mäkká zem, pevnosť stromov). Každý parameter má `label` a `source` alebo `estimate`.
 - `tests/Kontraband.Physics.Tests/`: xUnit testy, pomocník `TestCar.cs`.
 - Súradnice ako v Godote: Y hore, −Z dopredu, +X vpravo. Otočenie (heading) aj riadenie sú kladné doprava. V jadre sú `double`.
 - Fyzika auta beží 10 × 1 ms v každom kroku sveta (100 Hz), potom raz `Vehicle.DeformGround`, ktorý zem zmení. Kolesá aj spodok na mäkkej zemi čítajú zem z jadra, Jolt rieši iba nárazy karosérie do pevných vecí (jeho zem je pod mäkkou zemou o 0,6 m nižšie). Tráva a hlina sú mäkké, ostatné povrchy pevné. Jadro vedie, teleso v Jolte ho nasleduje; ak sa jeho rýchlosť alebo poloha zmení inak, je to náraz a jadro zmenu prevezme.
@@ -62,8 +62,22 @@ Režisér (používateľ) schvaľuje a testuje, Claude vyvíja. Komunikácia, do
 2. Auto v Godote: hotové (2026-12-27), režisér ho vyskúšal
 3. Mäkký terén: hotové (2026-12-27), čaká na skúšku režiséra za volantom (test 10)
 4. Počasie: –
-5. Prostredie: vzhľad lesa hotový (2026-12-28, časť 5a), čaká na skúšku režiséra; mapa 1 × 1 km a potok sú v `PLAN.md`
+5. Prostredie: vzhľad lesa (časť 5a) a voľba kvality grafiky s vetrom (časť 2 v `PLAN.md`) hotové 2026-12-28, čakajú na skúšku režiséra; mapa 1 × 1 km a potok sú v `PLAN.md`
 6. Prvá misia: –
+
+### Namerané výsledky časti 2 (kvalita grafiky)
+
+Najnižšia hodnota za sekundu za jazdy, notebook v zásuvke, RTX 3050, 1920 × 1080.
+
+| Skúška | Požiadavka | Výsledok |
+|---|---|---|
+| Nízka kvalita, stanica 8 | 75 | 112 |
+| Stredná kvalita, stanica 8 | 60 | 64 pri 75 °C, 59 pri 84 °C |
+| Stredná kvalita, stanica 8 so svetlami | – | 58 |
+| Stredná kvalita, stanica 9 / 10 | 60 | 72 / 69 |
+| Vysoká / ultra, stanica 8 | iba zmerať | 54 / 30 |
+| Automatická skúška hry | všetky | 129 zo 129 |
+| Prvé prepnutie na novú úroveň (F3) | – | obraz sa raz zasekne na 0,3 až 0,4 s, najhoršie 2,5 s; ďalšie prepnutia do 0,11 s |
 
 ### Namerané výsledky etapy 5a
 

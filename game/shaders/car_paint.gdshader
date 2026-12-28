@@ -26,6 +26,17 @@ uniform mat4 car_inverse = mat4(1.0);
 const float PEEL_FREQUENCY = 250.0;
 const float PEEL_FADE_NEAR = 2.5;
 const float PEEL_FADE_FAR = 8.0;
+// Lak sa vytráca pri skalárnom súčine normály a pohľadu medzi týmito hodnotami; plochy hranou k oku nemajú biely lesk.
+const float COAT_FADE_FROM = 0.02;
+const float COAT_FADE_TO = 0.35;
+// Najmenší súčin normály a pohľadu: pod ním sa normála vychýli k oku, aby hrany neboli ostré a tmavé.
+const float MIN_FACING = 0.12;
+// Odraz smerom nadol (Y sveta) sa stmavuje od GROUND_FROM po GROUND_TO, lebo pod autom je zem, nie obloha.
+const float GROUND_FROM = -0.30;
+const float GROUND_TO = 0.15;
+// Jas zeme v odraze: základná vrstva 0.35, priehľadný lak 0.1, lebo lak odráža svetlo najmä zo smeru oblohy.
+const float GROUND_DIM_BASE = 0.35;
+const float GROUND_DIM_COAT = 0.1;
 
 // Poloha a normála v osiach auta (počiatok v ťažisku, Y hore, −Z dopredu); na špinu a na orošenie, ktoré sa s autom hýbe.
 varying vec3 v_local;
@@ -77,6 +88,11 @@ void vertex() {
     v_mesh = VERTEX;
 }
 
+// Jas odrazu: smer pod horizontom (Y sveta) je zem a stlmí sa na dim; nad GROUND_TO je plný jas.
+float ground_factor(vec3 mirrored, float dim) {
+    return mix(dim, 1.0, smoothstep(GROUND_FROM, GROUND_TO, mirrored.y));
+}
+
 void fragment() {
     vec3 albedo = base_colour * texture(albedo_tex, UV).rgb;
     float share = dirt_share;
@@ -89,6 +105,9 @@ void fragment() {
     float metal = metallic;
     float cover = apply_dirt(v_local, normalize(v_local_normal), v_mesh, share, albedo, rough, metal);
 
+    // Lak používa geometrickú normálu (pred orosením), aby sa orosenie ukazovalo iba v základnej vrstve.
+    vec3 geo_normal = normalize(NORMAL);
+
     if (peel > 0.0) {
         // Gradient šumu je v osiach auta; do osí pohľadu sa prenesie cez svet (otočenie auta je v car_inverse).
         float fade = 1.0 - smoothstep(PEEL_FADE_NEAR, PEEL_FADE_FAR, length(VERTEX));
@@ -97,11 +116,22 @@ void fragment() {
         NORMAL = normalize(NORMAL - peel * fade * (view_gradient - dot(view_gradient, NORMAL) * NORMAL));
     }
 
+    // Lak sa stratí na hranách a v odrazoch zo zeme: na hrane by odrážal jasnú oblohu ako biele bodky.
+    vec3 coat_mirror = mat3(INV_VIEW_MATRIX) * reflect(-VIEW, geo_normal);
+    float coat_view = smoothstep(COAT_FADE_FROM, COAT_FADE_TO, dot(geo_normal, VIEW))
+        * ground_factor(coat_mirror, GROUND_DIM_COAT);
+    // Základná vrstva: pod MIN_FACING sa normála vychýli k oku, aby hrana nemala ostrý prechod.
+    NORMAL = normalize(NORMAL + VIEW * max(MIN_FACING - dot(NORMAL, VIEW), 0.0));
+    vec3 mirrored = mat3(INV_VIEW_MATRIX) * reflect(-VIEW, NORMAL);
+    float gloss = max(clearcoat, 1.0 - rough);
+    AO = mix(1.0, ground_factor(mirrored, GROUND_DIM_BASE), gloss * gloss);
+    AO_LIGHT_AFFECT = 0.0;
+
     ALBEDO = albedo;
     ROUGHNESS = rough;
     METALLIC = metal;
     // Priehľadný lak sa pod špinou nevidí, inak by odrážal oblohu a špina by bola šedá; špina sama odráža menej.
-    CLEARCOAT = clearcoat * (1.0 - cover);
+    CLEARCOAT = clearcoat * (1.0 - cover) * coat_view;
     SPECULAR = mix(0.5, 0.3, cover);
     CLEARCOAT_ROUGHNESS = clearcoat_roughness;
     EMISSION = emission_colour * emission_energy;

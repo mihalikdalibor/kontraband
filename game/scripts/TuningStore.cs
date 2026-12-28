@@ -518,18 +518,38 @@ public sealed class TuningStore
             case "soil.moistureOffset":
                 CheckRange(entry, value, -1, 1);
                 break;
-            // Vzhľad: výška slnka v stupňoch, mäkkosť tieňov ako násobok rozmazania, hmla na meter, expozícia a úprava farieb, dohľad trávy v metroch.
+            // Vzhľad: výška slnka v stupňoch, mäkkosť tieňov ako násobok rozmazania, hmla (začiatok a koniec v metroch,
+            // krivka a najväčšia sýtosť bez jednotky), expozícia, úprava farieb a krivka obrazu, dohľad trávy v metroch.
             case "sun.elevation":
                 CheckRange(entry, value, 5, 90);
                 break;
             case "sun.softness":
                 CheckRange(entry, value, 0, 10);
                 break;
-            case "fog.density":
-                CheckRange(entry, value, 0, 0.1);
-                break;
-            case "fog.lowDensity":
+            case "fog.opacity":
                 CheckRange(entry, value, 0, 1);
+                break;
+            // Hustota hmly v pásoch ako násobok, 0 vypne pásy, 3 je najhustejšie.
+            case "fog.patches":
+                CheckRange(entry, value, 0, 3);
+                break;
+            case "fog.begin":
+                CheckRange(entry, value, 0, 100);
+                break;
+            case "fog.end":
+                CheckRange(entry, value, 5, 500);
+                break;
+            case "fog.curve":
+                CheckRange(entry, value, 0.1, 4);
+                break;
+            case "grade.black":
+                CheckRange(entry, value, 0, 0.4);
+                break;
+            case "grade.white":
+                CheckRange(entry, value, 0.3, 1);
+                break;
+            case "grade.gamma":
+                CheckRange(entry, value, 0.3, 3);
                 break;
             case "exposure":
                 CheckRange(entry, value, 0.1, 5);
@@ -541,6 +561,16 @@ public sealed class TuningStore
                 break;
             case "grass.distance":
                 CheckRange(entry, value, 10, 80);
+                break;
+            // Vietor: sila v metroch za sekundu, poryvy ako pomer (0 bez poryvov, 1 až na nulu a dvojnásobok), smer v stupňoch.
+            case "wind.speed":
+                CheckRange(entry, value, 0, 25);
+                break;
+            case "wind.gust":
+                CheckRange(entry, value, 0, 1);
+                break;
+            case "wind.direction":
+                CheckRange(entry, value, 0, 360);
                 break;
             default:
                 // Súčinitele trenia povrchov; uhly zeme (soil.frictionAngle…) sú iné veličiny a stráži ich SoilConfig.

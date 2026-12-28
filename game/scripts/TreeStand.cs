@@ -6,8 +6,9 @@ using Kontraband.Physics;
 namespace Kontraband.Game;
 
 // Stromy v lese: modely druhov z game/assets/trees (buk, hrab, smrek, jedľa, holý a suchý strom). Stromy sa zoskupia do buniek
-// 16 × 16 m a v každej je pre druh MultiMesh s podrobnou sieťou (do 38 m od kamery) a MultiMesh s jednoduchšou sieťou (38 až 130 m).
-// Tieň do 60 m vrhá jednoduchá sieť v samostatnom uzle s plným materiálom, kreslené uzly tieň nevrhajú.
+// 16 × 16 m a v každej je pre druh MultiMesh s podrobnou sieťou (do TreeNear od kamery) a MultiMesh s jednoduchšou sieťou
+// (od TreeNear do TreeFar). Dosahy sú z kvality grafiky a ApplyQuality ich nastaví na existujúcich uzloch.
+// Tieň do TreeShadow vrhá jednoduchá sieť v samostatnom uzle s plným materiálom, kreslené uzly tieň nevrhajú.
 // Každý strom má vlastné teleso na kolíziu. Zvalený strom nie je v MultiMesh, je to samostatný uzol, ktorý padá za 1.2 s.
 // V --headless sa siete nevytvárajú, iba kolízie.
 public partial class TreeStand : Node3D
@@ -22,14 +23,10 @@ public partial class TreeStand : Node3D
     private const double FallSeconds = 1.2;
 
     private const double CellSize = 16;
-    // Dosah podrobnej a jednoduchej siete (m od kamery) a hysteréza prechodu medzi nimi.
-    private const float NearRange = 38;
-    private const float FarRange = 130;
-    // Do akej vzdialenosti od kamery stromy vrhajú tieň (m).
-    private const float ShadowRange = 60;
+    // Hysteréza (m) prechodu medzi podrobnou a jednoduchou sieťou a na konci dosahu.
     private const float RangeMargin = 2;
-    // Rezerva obalu skupiny na vietor (m).
-    private const float WindMargin = 0.5f;
+    // Rezerva obalu skupiny na vietor (m): najväčší výkyv kôry a lístia (wind_strength 0,1) je 0,1 · 6 · 1,4 · 1,33 ≈ 1,1 m.
+    private const float WindMargin = 1.1f;
     // Vrstva 2 je stromy: auto na ne naráža, lúč kamery ich ignoruje.
     private const uint TreeLayer = 2;
 
@@ -48,6 +45,10 @@ public partial class TreeStand : Node3D
     private readonly TreeModels? _models;
     // Spoločný plný materiál tieňových uzlov: bez alfa výrezu, dvojstranný.
     private readonly Material? _shadowMaterial;
+    // Uzly podľa úlohy: podrobná sieť (do TreeNear), jednoduchá sieť (od TreeNear do TreeFar) a tieň (do TreeShadow).
+    private readonly List<MultiMeshInstance3D> _nearNodes = new();
+    private readonly List<MultiMeshInstance3D> _farNodes = new();
+    private readonly List<MultiMeshInstance3D> _shadowNodes = new();
     private readonly Dictionary<int, FallenTree> _fallen = new();
 
     public TreeStand(IReadOnlyList<TreeSpot> spots, DeformableGround ground)
@@ -305,18 +306,19 @@ public partial class TreeStand : Node3D
         }
 
         bounds = bounds.Grow(WindMargin);
-        // Podrobná sieť kreslí do NearRange, jednoduchá od NearRange do FarRange, obe bez tieňov. Tieň vrhá samostatný uzol do
-        // ShadowRange: jednoduchá sieť s plným (nie alfa) materiálom, takže sa v mape tieňov nečíta žiadna textúra listov.
+        // Podrobná sieť kreslí do TreeNear, jednoduchá od TreeNear do TreeFar, obe bez tieňov. Tieň vrhá samostatný uzol do
+        // TreeShadow: jednoduchá sieť s plným (nie alfa) materiálom, takže sa v mape tieňov nečíta žiadna textúra listov.
+        // Dosahy nastaví ApplyQuality, uzly sa stavajú len raz.
         var near = NewMultiMesh(nearMesh, trees.Count, buffer);
-        AddNode(near, centre, bounds, 0, NearRange, GeometryInstance3D.ShadowCastingSetting.Off);
+        _nearNodes.Add(AddNode(near, centre, bounds, GeometryInstance3D.ShadowCastingSetting.Off));
         MultiMesh? far = null;
         if (farMesh != null)
         {
             far = NewMultiMesh(farMesh, trees.Count, buffer);
-            AddNode(far, centre, bounds, NearRange, FarRange, GeometryInstance3D.ShadowCastingSetting.Off);
+            _farNodes.Add(AddNode(far, centre, bounds, GeometryInstance3D.ShadowCastingSetting.Off));
         }
 
-        AddNode(far ?? near, centre, bounds, 0, ShadowRange, GeometryInstance3D.ShadowCastingSetting.ShadowsOnly, _shadowMaterial);
+        _shadowNodes.Add(AddNode(far ?? near, centre, bounds, GeometryInstance3D.ShadowCastingSetting.ShadowsOnly, _shadowMaterial));
 
         for (int k = 0; k < trees.Count; k++)
         {
@@ -332,24 +334,48 @@ public partial class TreeStand : Node3D
         Buffer = buffer,
     };
 
-    // Jeden uzol so zadanou MultiMesh v rozsahu vzdialeností od kamery; begin 0 znamená bez dolnej hranice. Prechod medzi
-    // sieťami je skok s hysterézou, nie prelínanie. Ten istý MultiMesh má viac uzlov (kreslenie a tieň), takže Fell a RestoreAll
-    // ho menia naraz vo všetkých.
-    private void AddNode(MultiMesh multimesh, Vector3 centre, Aabb bounds, float begin, float end, GeometryInstance3D.ShadowCastingSetting shadow,
+    // Jeden uzol so zadanou MultiMesh; rozsah vzdialeností nastaví ApplyQuality. Prechod medzi sieťami je skok s hysterézou,
+    // nie prelínanie. Ten istý MultiMesh má viac uzlov (kreslenie a tieň), takže Fell a RestoreAll ho menia naraz vo všetkých.
+    private MultiMeshInstance3D AddNode(MultiMesh multimesh, Vector3 centre, Aabb bounds, GeometryInstance3D.ShadowCastingSetting shadow,
         Material? material = null)
     {
-        AddChild(new MultiMeshInstance3D
+        var node = new MultiMeshInstance3D
         {
             Multimesh = multimesh,
             Position = centre,
             CustomAabb = bounds,
             CastShadow = shadow,
             MaterialOverride = material,
-            VisibilityRangeBegin = begin,
-            VisibilityRangeBeginMargin = begin > 0 ? RangeMargin : 0,
-            VisibilityRangeEnd = end,
-            VisibilityRangeEndMargin = RangeMargin,
-        });
+        };
+        AddChild(node);
+        return node;
+    }
+
+    // Kvalita (F3): dosahy existujúcich uzlov. Podrobná sieť končí na TreeNear, jednoduchá je od TreeNear do TreeFar a tieň
+    // končí na TreeShadow. Uzly sa nestavajú nanovo.
+    public void ApplyQuality(GraphicsLevel level)
+    {
+        ArgumentNullException.ThrowIfNull(level);
+        float near = (float)level.TreeNear;
+        foreach (var node in _nearNodes)
+        {
+            node.VisibilityRangeEnd = near;
+            node.VisibilityRangeEndMargin = RangeMargin;
+        }
+
+        foreach (var node in _farNodes)
+        {
+            node.VisibilityRangeBegin = near;
+            node.VisibilityRangeBeginMargin = RangeMargin;
+            node.VisibilityRangeEnd = (float)level.TreeFar;
+            node.VisibilityRangeEndMargin = RangeMargin;
+        }
+
+        foreach (var node in _shadowNodes)
+        {
+            node.VisibilityRangeEnd = (float)level.TreeShadow;
+            node.VisibilityRangeEndMargin = RangeMargin;
+        }
     }
 
     private static void WriteTransform(float[] buffer, int index, Transform3D transform)

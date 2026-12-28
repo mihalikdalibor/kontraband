@@ -53,10 +53,11 @@ public partial class CarModel : Node3D
     private static readonly Vector3 RearPlateInModel = new(0, 0.40f, 2.075f);
 
     // Materiály plôch podľa mena v podklade; farby sú lineárne. Dirt je podiel špiny: svetlá najviac 60 %, sklo 25 %, interiér nič.
-    private readonly record struct SurfaceLook(
+    internal readonly record struct SurfaceLook(
         Vector3 Colour, float Roughness, float Metallic = 0, float Clearcoat = 0, float Peel = 0, float Alpha = 1, bool Tyre = false, float Dirt = 1);
 
-    private static readonly Dictionary<string, SurfaceLook> Looks = new()
+    // Plochy podľa mena; WheelBlur z nich berie farbu, kovovosť a drsnosť ráfika.
+    internal static readonly Dictionary<string, SurfaceLook> Looks = new()
     {
         [PaintSurface] = new(new Vector3(0.24f, 0.02f, 0.018f), 0.32f, Clearcoat: 0.6f, Peel: 0.02f),
         ["plastic"] = new(new Vector3(0.03f, 0.03f, 0.03f), 0.75f),
@@ -76,6 +77,8 @@ public partial class CarModel : Node3D
     // Kľúč materiálu je meno plochy; kolesá majú vlastný materiál na každé koleso (index), lebo zóna špiny je pre každé svoja.
     private readonly Dictionary<string, ShaderMaterial> _materials = new();
     private readonly MeshInstance3D[] _wheels = new MeshInstance3D[WheelNodes.Length];
+    // Rozmazaný disk každého kolesa (krytie pri rýchlom točení); stojí v osiach kolesa, bez otáčania.
+    private readonly WheelBlur[] _blur = new WheelBlur[WheelNodes.Length];
     private readonly Vector3 _shift;
     private readonly float _wheelScale;
     private readonly float _groundY;
@@ -145,6 +148,10 @@ public partial class CarModel : Node3D
             for (int i = 0; i < _wheels.Length; i++)
             {
                 ApplyMaterials(_wheels[i], i);
+                // Ľavé kolesá sú v osiach auta na −X, takže vonkajšia strana je −X; pravé na +X.
+                float outward = rest[i].X < 0 ? -1 : 1;
+                _blur[i] = new WheelBlur(WheelBlur.BuildProfile(_wheels[i], outward), outward);
+                AddChild(_blur[i]);
             }
 
             _headlamps = LampCentres(body, HeadlampSurface, modelMidZ, front: true);
@@ -234,12 +241,22 @@ public partial class CarModel : Node3D
                 material.SetShaderParameter(ZonesParam, zones);
             }
         }
+
+        if (sendDirt)
+        {
+            _blur[0].SetZone(zones.X);
+            _blur[1].SetZone(zones.Y);
+            _blur[2].SetZone(zones.Z);
+            _blur[3].SetZone(zones.W);
+        }
     }
 
-    // Koleso na polohe a otočení z jadra, s mierkou podľa polomeru.
-    public void PoseWheel(int index, Basis orientation, Vector3 position)
+    // Koleso na polohe a otočení z jadra, s mierkou podľa polomeru. Rozmazaný disk stojí na natočení volantom (steer) bez
+    // otáčania a dostane rýchlosť otáčania (rad/s), z ktorej sa určí krytie.
+    public void PoseWheel(int index, Basis orientation, Basis steer, Vector3 position, double spinRate)
     {
         _wheels[index].Transform = new Transform3D(orientation.Scaled(Vector3.One * _wheelScale), position);
+        _blur[index].Pose(steer.Scaled(Vector3.One * _wheelScale), position, spinRate);
     }
 
     // Evidenčné číslo je pri karosérii (posúva sa s ňou); tieň nevrhá, je malé.

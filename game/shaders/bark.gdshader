@@ -3,6 +3,8 @@
 // Používa ho TreeModels pre TreeStand aj Undergrowth.
 shader_type spatial;
 
+#include "res://shaders/wind.gdshaderinc"
+
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap, repeat_enable;
 // Farba, ktorou sa textúra násobí (svetlé kôry sú v lese tmavšie).
@@ -42,10 +44,8 @@ void vertex() {
     v_height = VERTEX.y * length(MODEL_MATRIX[1].xyz);
 
     float h = clamp(VERTEX.y / model_height, 0.0, 1.0);
-    float phase = dot(origin.xz, vec2(0.17, 0.13));
-    vec2 gust = vec2(sin(TIME * 0.9 + phase), cos(TIME * 0.7 + phase * 1.3))
-        + 0.3 * vec2(sin(TIME * 1.9 + phase * 2.1), cos(TIME * 1.6 + phase * 1.7));
-    vec3 sway = vec3(gust.x, 0.0, gust.y) * wind_strength * h * h;
+    vec2 sway_xz = wind_sway(origin.xz, wind_strength, 1.1);
+    vec3 sway = vec3(sway_xz.x, 0.0, sway_xz.y) * h * h;
     // Výkyv je vo svete; do osí siete sa prepočíta späť (báza inštancie je otočenie a mierka).
     mat3 basis = mat3(MODEL_MATRIX);
     vec3 axis_scale = vec3(dot(basis[0], basis[0]), dot(basis[1], basis[1]), dot(basis[2], basis[2]));

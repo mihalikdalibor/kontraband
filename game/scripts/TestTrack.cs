@@ -296,6 +296,10 @@ public partial class TestTrack : Node3D
         return SurfaceAt(x, z) == Grass ? GrassDensity : 0;
     }
 
+    // Porast trávy (podiely druhov, farba, podiel trávnatej zeme): v lese podľa lesa, inak otvorená tráva dráhy.
+    public static Growth GrowthAt(double x, double z) =>
+        ForestArea.Contains(x, z) ? ForestArea.GrowthAt(x, z) : ForestArea.OpenGrowthAt(x, z);
+
     // Výšková mriežka v počiatku s bunkou 1 m pokrýva presne tie isté vrcholy ako jadro.
     private StaticBody3D BuildCollision()
     {

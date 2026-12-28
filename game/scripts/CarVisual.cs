@@ -135,8 +135,10 @@ public partial class CarVisual : Node3D
 
     // Vzhľad kolesa: najprv natočenie volantom okolo zvislej osi, potom otočenie okolo osi kolesa (X).
     // Natočenie je kladné doprava: predné koleso pri volante doprava smeruje k +X.
-    public static Basis WheelBasis(WheelPose pose) =>
-        new Basis(Vector3.Up, (float)-pose.SteerAngle) * new Basis(Vector3.Right, (float)-pose.SpinAngle);
+    public static Basis WheelBasis(WheelPose pose) => SteerBasis(pose) * new Basis(Vector3.Right, (float)-pose.SpinAngle);
+
+    // Len natočenie volantom, bez otáčania kolesa; rozmazaný disk kolesa sa podľa neho natáča, ale netočí.
+    public static Basis SteerBasis(WheelPose pose) => new Basis(Vector3.Up, (float)-pose.SteerAngle);
 
     public override void _Process(double delta)
     {
@@ -147,7 +149,7 @@ public partial class CarVisual : Node3D
             var pose = _car.GetVisualWheel(i);
             if (_model != null)
             {
-                _model.PoseWheel(i, WheelBasis(pose), ToGodot(pose.LocalPosition));
+                _model.PoseWheel(i, WheelBasis(pose), SteerBasis(pose), ToGodot(pose.LocalPosition), _car.Vehicle.GetWheel(i).SpinRate);
             }
             else
             {

@@ -328,7 +328,8 @@ public partial class SelfTest
             yield break;
         }
 
-        var screen = _main.Camera.UnprojectPosition(_main.Trees.AnchorOf(index));
+        // Kamera dá polohu vo viewporte, ale udalosť myši ide v súradniciach okna; preto sa prepočíta cez GetFinalTransform.
+        var screen = _main.GetViewport().GetFinalTransform() * _main.Camera.UnprojectPosition(_main.Trees.AnchorOf(index));
         _main.GetViewport().PushInput(new Godot.InputEventMouseButton
         {
             ButtonIndex = Godot.MouseButton.Left,

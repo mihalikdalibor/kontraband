@@ -14,6 +14,8 @@ public partial class CarLights : Node3D
     private const float SpotAngle = 32;
     private const float SpotRange = 45;
     private const float TiltDegrees = 4;
+    // Energia svetlometu v objemovej hmle (od úrovne stredná): bez nej je kužeľ v hmle neviditeľný.
+    private const float HeadFogEnergy = 12;
     // Svetlomety sa posúvajú o 10 cm dopredu z puzdra, aby svetlo nevychádzalo zvnútra karosérie.
     private const float HeadForward = -0.10f;
     private static readonly Color HeadColour = new(1.0f, 0.86f, 0.68f);
@@ -54,6 +56,7 @@ public partial class CarLights : Node3D
                 SpotAngle = SpotAngle,
                 SpotRange = SpotRange,
                 LightColor = HeadColour,
+                LightVolumetricFogEnergy = HeadFogEnergy,
                 ShadowEnabled = false,
                 Visible = false,
             };

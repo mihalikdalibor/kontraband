@@ -212,10 +212,12 @@ public partial class TuningPanel : PanelContainer
             "fog" => "hmla",
             "exposure" => "expozícia",
             "colour" => "farby",
+            "grade" => "krivka obrazu",
             "ssao" => "tmavé kúty",
             "grass" => "tráva",
             "headlight" => "svetlomety",
             "dirt" => "špina na aute",
+            "wind" => "vietor",
             _ => prefix,
         };
     }

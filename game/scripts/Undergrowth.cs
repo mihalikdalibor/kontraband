@@ -27,6 +27,9 @@ public partial class Undergrowth : Node3D
     private const double NearestPebble = 1.05;
     private const double NearestSolid = 4.5;
     private const double TreeClearance = 1.5;
+    // Druhy s RoadBoost sú pri okraji cesty hustejšie: plná hustota do RoadBoostFull od osi cesty, od tam sa do RoadBoostEnd znižuje.
+    private const double RoadBoostFull = 7;
+    private const double RoadBoostEnd = 12;
     // Váha lúky nad touto hodnotou je lúka; blato nad touto hodnotou podrast nepustí.
     private const double MeadowThreshold = 0.5;
     private const double MaxMud = 0.25;
@@ -36,6 +39,11 @@ public partial class Undergrowth : Node3D
     private const int FernGroupSize = 3;
     private const double FernGroupRadius = 1.1;
     private const float RangeMargin = 0.1f;
+    // Rezerva obalu na vietor (m): najväčší výkyv = wind_strength · 6 (najväčší tlak) · 1,4 (rezerva nad pozdĺžnym výkyvom 1,3)
+    // · 1,33 (najväčšia dĺžka smeru a bočného výkyvu). Kry a mladé stromy majú kôru a lístie so silou 0,1 (≈ 1,1 m),
+    // malé rastliny 0,03 (≈ 0,35 m).
+    private const float WindMarginTree = 1.1f;
+    private const float WindMarginPlant = 0.35f;
     private const uint SolidLayer = 2;
     private const GeometryInstance3D.VisibilityRangeFadeModeEnum FadeMode = GeometryInstance3D.VisibilityRangeFadeModeEnum.Self;
     private const string Root = "res://assets/undergrowth";
@@ -64,7 +72,8 @@ public partial class Undergrowth : Node3D
     // zapustenie do zeme ako podiel výšky, sklon podľa zeme (0 stojí zvisle, 1 sleduje svah), dosah kreslenia a vlastnosti.
     // Brighten zosvetlí materiál z glTF (1 = bez zmeny), lebo mokré kamene a drevo sú v textúrach tmavšie než na referencii.
     // Species je druh z game/assets/trees (kríky a mladé stromy): sieť aj materiály kôry a lístia dá TreeModels, päta kmeňa je
-    // v počiatku siete a Folder a Meshes sa nepoužijú.
+    // v počiatku siete a Folder a Meshes sa nepoužijú. RoadBoost je o koľko viac je druhu pri okraji cesty než v lese (0 rovnako,
+    // 1 dvojnásobok); rate je hustota pri okraji a v lese sa zníži na rate / (1 + RoadBoost).
     private sealed record Spec(
         string Folder,
         string[] Meshes,
@@ -80,12 +89,13 @@ public partial class Undergrowth : Node3D
         bool Shadows,
         float PlantHeight,
         float Brighten = 1,
-        TreeSpecies? Species = null);
+        TreeSpecies? Species = null,
+        double RoadBoost = 0);
 
     private static readonly Spec[] Specs =
     [
-        new("fern_02", ["fern_02_a", "fern_02_b", "fern_02_c", "fern_02_d"], 5, 1.1, 1.9, false, 0, 0.05, 0.3, 60, false, false, 0.4f),
-        new("shrub_03", ["shrub_03_a", "shrub_03_b", "shrub_03_c", "shrub_03_d"], 1, 1.5, 3, false, 0, 0.05, 0.3, 60, false, false, 0.4f),
+        new("fern_02", ["fern_02_a", "fern_02_b", "fern_02_c", "fern_02_d"], 5, 1.1, 1.9, false, 0, 0.05, 0.3, 60, false, false, 0.4f, RoadBoost: 0.6),
+        new("shrub_03", ["shrub_03_a", "shrub_03_b", "shrub_03_c", "shrub_03_d"], 1, 1.5, 3, false, 0, 0.05, 0.3, 60, false, false, 0.4f, RoadBoost: 0.6),
         new("weed_plant_02", ["weed_plant_02_a_LOD0", "weed_plant_02_b_LOD0", "weed_plant_02_c_LOD0", "weed_plant_02_d_LOD0", "weed_plant_02_e_LOD0"], 2, 2.5, 4.5, false, 0, 0.05, 0.3, 45, false, false, 0.07f),
         new("nettle_plant", ["nettle_plant_medium_a_LOD0", "nettle_plant_medium_b_LOD0", "nettle_plant_tall_a_LOD0", "nettle_plant_tall_b_LOD0"], 0.5, 3, 5, false, 0, 0.05, 0.3, 45, false, false, 0.2f),
         new("dry_branches_medium_01", ["dry_branches_medium_01_a", "dry_branches_medium_01_b", "dry_branches_medium_01_c"], 1.5, 0.8, 1.3, false, 0.15, 0.3, 0.9, 45, false, false, 0, 1.3f),
@@ -94,16 +104,16 @@ public partial class Undergrowth : Node3D
         new("tree_stump_01", ["tree_stump_01"], 0.12, 0.5, 0.9, true, 0.15, 0.3, 0.5, 110, true, true, 0, 1.2f),
         new("dead_tree_trunk", ["dead_tree_trunk"], 0.05, 0.9, 1.5, false, 0.25, 0.4, 0.9, 110, true, true, 0, 1.5f),
         new("grass_medium_01", ["grass_medium_01_tall_a_LOD0", "grass_medium_01_tall_b_LOD0", "grass_medium_01_tall_c_LOD0", "grass_medium_01_mid_b_LOD0", "grass_medium_01_mid_c_LOD0"], 6, 1.3, 2.2, false, 0, 0.05, 0.3, 45, false, false, 0.3f),
-        ShrubSpec(TreeSpecies.Hazel, 0.4, 30),
-        ShrubSpec(TreeSpecies.Thicket, 0.3, 30),
-        ShrubSpec(TreeSpecies.Bush, 0.3, 30),
-        ShrubSpec(TreeSpecies.Sapling, 0.3, 40),
-        ShrubSpec(TreeSpecies.YoungBeech, 0.2, 40),
+        ShrubSpec(TreeSpecies.Hazel, 0.4, 30, 0.4),
+        ShrubSpec(TreeSpecies.Thicket, 0.3, 30, 0),
+        ShrubSpec(TreeSpecies.Bush, 0.3, 30, 0.4),
+        ShrubSpec(TreeSpecies.Sapling, 0.3, 40, 0.5),
+        ShrubSpec(TreeSpecies.YoungBeech, 0.2, 40, 0.3),
     ];
 
     // Kry a mladé stromy: mierka 0.7 až 1.2, päta kmeňa sa zapustí do zeme o 0 až 1 % výšky, sklon podľa svahu z pätiny.
-    private static Spec ShrubSpec(TreeSpecies species, double rate, float range) =>
-        new(species.Name, [species.Name], rate, 0.7, 1.2, false, 0, 0.01, 0.2, range, false, false, (float)species.ModelHeight, 1, species);
+    private static Spec ShrubSpec(TreeSpecies species, double rate, float range, double roadBoost) =>
+        new(species.Name, [species.Name], rate, 0.7, 1.2, false, 0, 0.01, 0.2, range, false, false, (float)species.ModelHeight, 1, species, roadBoost);
 
     // Rastliny s alfa výrezom idú cez foliage.gdshader.
     private static bool IsFoliage(Kind kind) => kind is Kind.Fern or Kind.Shrub or Kind.Weed or Kind.Nettle or Kind.MeadowGrass;
@@ -116,6 +126,8 @@ public partial class Undergrowth : Node3D
     private readonly List<Placement> _placements = new();
     private Shader? _foliage;
     private TreeModels? _treeModels;
+    // Uzly skupín s dosahom kreslenia a ich základný dosah z druhu; ApplyQuality ho násobí PlantRange.
+    private readonly List<(MultiMeshInstance3D Node, float Range)> _ranged = new();
 
     // Podklady sa načítajú tu, nie v _Ready, aby chyba prišla do Main a Main ju ohlási po slovensky.
     public Undergrowth(DeformableGround ground, IReadOnlyList<TreeSpot> trees)
@@ -184,7 +196,7 @@ public partial class Undergrowth : Node3D
 
                     // Papraď rastie v skupinách: hustota sa delí na skupiny a každá dá FernGroupSize papradí okolo svojho stredu.
                     bool grouped = kind == Kind.Fern;
-                    double rate = grouped ? spec.Rate / FernGroupSize : spec.Rate;
+                    double rate = (grouped ? spec.Rate / FernGroupSize : spec.Rate) * (1 + spec.RoadBoost);
                     int count = (int)Math.Floor(rate) + (GrassField.Hash01(bx, bz, k, 100) < rate - Math.Floor(rate) ? 1 : 0);
                     for (int i = 0; i < count; i++)
                     {
@@ -238,6 +250,17 @@ public partial class Undergrowth : Node3D
         if (!fits || ForestArea.MixAt(x, z).Mud > MaxMud)
         {
             return;
+        }
+
+        // Hustota pri okraji cesty je (1 + RoadBoost)-násobná; ďalej od cesty sa časť miest vyradí.
+        if (spec.RoadBoost > 0)
+        {
+            double t = Math.Clamp((axis - RoadBoostFull) / (RoadBoostEnd - RoadBoostFull), 0, 1);
+            double edge = 1 - t * t * (3 - 2 * t);
+            if (GrassField.Hash01(bx, bz, id, 14) >= (1 + spec.RoadBoost * edge) / (1 + spec.RoadBoost))
+            {
+                return;
+            }
         }
 
         // Kmeň kra ani mladého stromu nesmie ležať v kmeni stromu.
@@ -493,16 +516,29 @@ public partial class Undergrowth : Node3D
         {
             Multimesh = multimesh,
             Position = centre,
-            // Vietor hýbe vrcholmi o pár centimetrov.
-            CustomAabb = bounds.Grow(0.1f),
+            // Vietor hýbe vrcholmi: kry a mladé stromy (materiály stromov) majú väčšiu rezervu než malé rastliny.
+            CustomAabb = bounds.Grow(spec.Species is not null ? WindMarginTree : WindMarginPlant),
             CastShadow = spec.Shadows ? GeometryInstance3D.ShadowCastingSetting.On : GeometryInstance3D.ShadowCastingSetting.Off,
             VisibilityRangeEnd = spec.Range,
             VisibilityRangeEndMargin = spec.Range * RangeMargin,
             VisibilityRangeFadeMode = FadeMode,
         };
         node.MaterialOverride = MaterialFor(kind);
+        _ranged.Add((node, spec.Range));
 
         AddChild(node);
+    }
+
+    // Kvalita (F3): dosah kreslenia každej skupiny sa násobí PlantRange z úrovne; skupiny sa nestavajú nanovo.
+    public void ApplyQuality(GraphicsLevel level)
+    {
+        ArgumentNullException.ThrowIfNull(level);
+        foreach (var (node, range) in _ranged)
+        {
+            float end = (float)(range * level.PlantRange);
+            node.VisibilityRangeEnd = end;
+            node.VisibilityRangeEndMargin = end * RangeMargin;
+        }
     }
 
     // Pevná vec je teleso na vrstve stromov: auto na ňu naráža, lúč kamery ju ignoruje. Tvar: kameň guľa alebo kváder

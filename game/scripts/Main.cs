@@ -27,12 +27,22 @@ public partial class Main : Node3D
     // Padajúce lístie: stred jeho oblasti je tejto výšky (m) nad ťažiskom auta.
     private const float LeafHeightAboveCar = 7;
 
-    // Slová za --shot za sekundami: jazda, vlavo, vpravo, kapota, predok, pomoc, telemetria, ladenie, navijak, svetla.
+    // Slová za --shot za sekundami: jazda, vlavo, vpravo, kapota, predok, pomoc, telemetria, ladenie, navijak, svetla
+    // a kvalita grafiky (nizka, stredna, vysoka, ultra).
     private static readonly string[] ShotWords =
-        ["jazda", "vlavo", "vpravo", "kapota", "predok", "pomoc", "telemetria", "ladenie", "navijak", "svetla"];
+        ["jazda", "vlavo", "vpravo", "kapota", "predok", "pomoc", "telemetria", "ladenie", "navijak", "svetla", "nizka", "stredna", "vysoka", "ultra"];
+    // Kvalita za --shot: slovo a id úrovne z quality.json; bez slova je stredná.
+    private static readonly Dictionary<string, string> ShotQualityIds = new()
+    {
+        ["nizka"] = "low",
+        ["stredna"] = "medium",
+        ["vysoka"] = "high",
+        ["ultra"] = "ultra",
+    };
 
     private sealed record ShotRequest(
-        string Path, int Station, double Seconds, bool Drive, double Steer, ChaseCamera.ViewMode View, bool Help, bool ShowTelemetry, bool ShowTuning, bool Winch, bool Lights);
+        string Path, int Station, double Seconds, bool Drive, double Steer, ChaseCamera.ViewMode View, bool Help, bool ShowTelemetry, bool ShowTuning, bool Winch, bool Lights,
+        string Quality);
 
     private ShotRequest? _shot;
     private bool _runSelfTest;
@@ -106,6 +116,17 @@ public partial class Main : Node3D
     // Svetlo, obloha a hmla sa nevytvárajú v --headless (bez grafiky nemajú účinok).
     public SceneLook? Look { get; private set; }
 
+    // Vietor (look.json): tráva, stromy a lístie ho čítajú cez globálne uniformy, skúška vzhľadu cez posun vzoru.
+    public Wind Wind { get; private set; } = null!;
+
+    // Kvalita grafiky (F3); úrovne sa načítajú aj v --headless, aby chyba v quality.json prišla hneď.
+    public GraphicsQuality Quality { get; private set; } = null!;
+
+    // Padajúce lístie; vytvára sa iba s grafikou.
+    private FallingLeaves? _leaves;
+    // Hmla v pásoch okolo auta; vytvára sa iba s grafikou.
+    private FogPatches? _fogPatches;
+
     // Špina auta; skúška vzhľadu z nej číta zóny kolies a karosériu.
     public DirtModel Dirt => _dirt;
 
@@ -114,6 +135,13 @@ public partial class Main : Node3D
         // Čísla v hre a vo výpise majú desatinnú bodku bez ohľadu na jazyk systému.
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        // Hud a panely sa zväčšujú s oknom: základ 1600 × 900 sa natiahne do okna, 3D obraz ide v rozlíšení okna. Nastavuje sa
+        // iba s oknom; skúška v --headless posiela klik priamo v súradniciach obrazu (SelfTest.Soil), ktoré sa pri natiahnutí nesedia.
+        if (DisplayServer.GetName() != "headless")
+        {
+            GetWindow().ContentScaleMode = Window.ContentScaleModeEnum.CanvasItems;
+            GetWindow().ContentScaleAspect = Window.ContentScaleAspectEnum.Expand;
+        }
 
         try
         {
@@ -136,6 +164,14 @@ public partial class Main : Node3D
                 Tuning.Load();
             }
 
+            // Uloženú voľbu kvality čítame iba v normálnej hre; skúška ide na strednej a snímka na slove z --shot. Neukladajú sa.
+            var qualityLevels = GraphicsQuality.LoadLevels(GraphicsQuality.LevelsPath);
+            bool normalGame = _shot == null && !_runSelfTest;
+            int qualityIndex = _shot != null ? GraphicsQuality.IndexOf(qualityLevels, _shot.Quality)
+                : normalGame ? GraphicsQuality.LoadChoice(GraphicsQuality.SavedPath, qualityLevels)
+                : GraphicsQuality.IndexOf(qualityLevels, GraphicsQuality.DefaultId);
+            Quality = new GraphicsQuality(qualityLevels, qualityIndex, normalGame ? GraphicsQuality.SavedPath : null);
+
             BuildEnvironment();
             Track = new TestTrack(Tuning.Soil);
             AddChild(Track);
@@ -155,6 +191,10 @@ public partial class Main : Node3D
                 Terrain.ChunkRedrawn += Grass.OnChunkRedrawn;
                 AddChild(Grass);
             }
+
+            // Vietor sa vytvára aj v --headless (krok a skúška), uniformy sa posielajú iba s grafikou.
+            Wind = new Wind(Tuning.Look, DisplayServer.GetName() != "headless");
+            AddChild(Wind);
 
             BuildCar(Tuning.Controls);
             Winch = new WinchControl(Car, Trees, Ground, _surfaceParams) { WinchRange = Config.WinchRange };
@@ -179,8 +219,15 @@ public partial class Main : Node3D
                 Audio = new CarAudio(Car, Ground, driverParams);
                 AddChild(Audio);
                 AddChild(new MudSpray(Car, () => Config, Ground));
-                AddChild(new FallingLeaves(LeafFocus));
+                _leaves = new FallingLeaves(LeafFocus, Wind);
+                AddChild(_leaves);
+                _fogPatches = new FogPatches(CarPosition, Tuning.Look);
+                AddChild(_fogPatches);
             }
+
+            // Kvalita sa prenesie, až keď existujú všetci odberatelia; potom ju mení už iba F3.
+            ApplyQuality(Quality.Current);
+            Quality.Changed += ApplyQuality;
 
             if (_shot != null)
             {
@@ -375,6 +422,11 @@ public partial class Main : Node3D
                 }
 
                 break;
+            // Kvalita grafiky sa prepína aj pri otvorenom paneli; pri písaní v paneli ladenia F3 nič nerobí.
+            case Key.F3 when !TypingInPanel:
+                bool saved = Quality.Next();
+                Hud.ShowNotice(saved ? $"Grafika: {Quality.Current.Label}" : $"Grafika: {Quality.Current.Label} (voľbu sa nepodarilo uložiť)");
+                break;
             case Key.F5:
                 _pendingFlatten = true;
                 break;
@@ -419,7 +471,7 @@ public partial class Main : Node3D
                 case "--shot":
                     if (i + 3 >= args.Length)
                     {
-                        GD.PrintErr("Použitie: --shot <súbor.png> <stanica> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [pomoc] [telemetria] [ladenie] [navijak] [svetla]");
+                        GD.PrintErr("Použitie: --shot <súbor.png> <stanica> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [pomoc] [telemetria] [ladenie] [navijak] [svetla] [nizka|stredna|vysoka|ultra]");
                         return false;
                     }
 
@@ -448,7 +500,7 @@ public partial class Main : Node3D
                     i = next - 1;
                     break;
                 default:
-                    GD.PrintErr($"Neznámy argument \"{args[i]}\". Platné: --selftest, --shot <súbor.png> <stanica> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [pomoc] [telemetria] [ladenie] [navijak] [svetla].");
+                    GD.PrintErr($"Neznámy argument \"{args[i]}\". Platné: --selftest, --shot <súbor.png> <stanica> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [pomoc] [telemetria] [ladenie] [navijak] [svetla] [nizka|stredna|vysoka|ultra].");
                     return false;
             }
         }
@@ -487,6 +539,14 @@ public partial class Main : Node3D
             return false;
         }
 
+        var qualities = words.FindAll(ShotQualityIds.ContainsKey);
+        if (qualities.Count > 1)
+        {
+            GD.PrintErr("--shot: kvalitu grafiky zadaj najviac jedným slovom: nizka, stredna, vysoka alebo ultra.");
+            shot = null;
+            return false;
+        }
+
         var view = hood ? ChaseCamera.ViewMode.Hood : front ? ChaseCamera.ViewMode.Front : ChaseCamera.ViewMode.Chase;
         double steer = left ? -1 : right ? 1 : 0;
         shot = new ShotRequest(
@@ -500,7 +560,8 @@ public partial class Main : Node3D
             words.Contains("telemetria"),
             words.Contains("ladenie"),
             words.Contains("navijak"),
-            words.Contains("svetla"));
+            words.Contains("svetla"),
+            qualities.Count == 1 ? ShotQualityIds[qualities[0]] : GraphicsQuality.DefaultId);
         return true;
     }
 
@@ -536,6 +597,17 @@ public partial class Main : Node3D
         Look = new SceneLook(Tuning.Look);
         AddChild(Look);
         _lookVersion = Tuning.Version;
+    }
+
+    // Kvalita grafiky: každý odberateľ prenastaví svoje dosahy a počty. Trees a Undergrowth existujú aj v --headless (bez uzlov).
+    private void ApplyQuality(GraphicsLevel level)
+    {
+        Look?.ApplyQuality(level);
+        Grass?.ApplyQuality(level);
+        Trees.ApplyQuality(level);
+        Undergrowth.ApplyQuality(level);
+        _leaves?.ApplyQuality(level);
+        _fogPatches?.ApplyQuality(level);
     }
 
     private void BuildCar(ControlConfig controls)

@@ -14,6 +14,11 @@ public readonly record struct MudHole(double Z, double Length, double Moisture, 
 // Zmes povrchov na jednom mieste: váhy trávy, lístia, cesty a blata; zvyšok do 1 je pevný povrch (asfalt, betón).
 public readonly record struct GroundMix(double Grass, double Litter, double Road, double Mud);
 
+// Porast trávy na jednom mieste: podiel vysokého trsu (0 nízka tráva, 1 vysoké ohnuté steblá; určuje výšku trsu), podiel
+// nízkeho koberca (hustota nízkej trávy), podiel trsov so suchými steblami, farba (0 zelená, 0.5 olivová, 1 suchá) a podiel
+// trávnatej zeme pod trsom (0 lístie a hlina, 1 tráva). Hustotu trávy na mieste dáva GrassAt; porast sa s ňou násobí.
+public readonly record struct Growth(double Tall, double Carpet, double Straw, double Hue, double Turf);
+
 // Lesná oblasť na západ od skúšobnej dráhy: kopcovitý terén, kľukatá lesná cesta s blatom, mokrá lúka vo svahu a stromy.
 public static class ForestArea
 {
@@ -27,10 +32,27 @@ public static class ForestArea
     private const double MeadowZMax = 32;
 
     // Hustota trávy (0 až 1): lesná pôda, jej škvrny, pás pri ceste a hrebeň medzi koľajami.
-    private const double ForestFloorGrass = 0.12;
-    private const double ForestFloorPatchGrass = 0.5;
+    private const double ForestFloorGrass = 0.18;
+    private const double ForestFloorPatchGrass = 0.9;
     private const double VergeGrass = 0.8;
     private const double RoadCentreGrass = 0.35;
+
+    // Porast trávy: podiel (0 až 1) vysokého trsu, nízkeho koberca a suchých stebiel na lúke a v lese; šum škvŕn dáva podielu
+    // dolnú hranicu (podiel × (hranica + (1 − hranica) × šum)). Vysoký trs určuje výšku trsu, koberec hustotu nízkej trávy.
+    private const double MeadowTallShare = 0.85;
+    private const double ForestTallShare = 0.7;
+    private const double MeadowCarpetShare = 1.0;
+    private const double ForestCarpetShare = 0.7;
+    private const double MeadowStrawShare = 0.6;
+    private const double ForestStrawShare = 0.2;
+    private const double TallShareFloor = 0.15;
+    private const double CarpetShareFloor = 0.4;
+    // Škvrny hustejšej trávy v lese (šum 7 m) a ako veľmi sa v nich podiely druhov blížia lúke.
+    private const double ForestPatchOpenness = 0.8;
+    // Os koľaje (m od osi cesty, ako v CarveRuts) a vzdialenosť od nej, pri ktorej sa trs už nezavadzia: tráva do koľaje nezasahuje.
+    private const double RutOffset = 0.70;
+    private const double RutClearFrom = 0.30;
+    private const double RutClearTo = 0.55;
 
     // Koľaj v blatovom úseku je najviac 1.4-násobne hlbšia než mimo neho.
     private const double RutDepthInHole = 1.4;
@@ -190,8 +212,7 @@ public static class ForestArea
         double a = Math.Abs(u);
         // Pás pri ceste sa rozvlní rovnako ako v MixAt; koľaje sú v pevnej vzdialenosti od osi, preto sa nevlnia.
         double wobbled = Math.Abs(u + 0.4 * Noise(x, z, 2.5));
-        double patches = Smoothstep(0.35, 0.85, Noise(x + 5, z - 9, 7) * 0.5 + 0.5);
-        double floor = Lerp(ForestFloorGrass, ForestFloorPatchGrass, patches);
+        double floor = Lerp(ForestFloorGrass, ForestFloorPatchGrass, ForestPatches(x, z));
         double verge = Smoothstep(1.2, 2.0, wobbled) * (1 - Smoothstep(3.0, 4.2, wobbled));
         double outer = Lerp(floor, VergeGrass, verge);
         double grass = RoadCentreGrass * (1 - Smoothstep(0.38, 0.46, a)) + outer * Smoothstep(0.96, 1.4, a);
@@ -205,6 +226,39 @@ public static class ForestArea
         grass *= 1 - mud;
         double edge = (1 - Smoothstep(-98, -93, x)) * (1 - Smoothstep(191, 196, Math.Abs(z)));
         return Lerp(TestTrack.GrassDensity, grass, edge);
+    }
+
+    // Porast trávy v lese: podiely druhov a farba idú v škvrnách 3 až 11 m, na lúke a pri ceste je viac nízkeho koberca a stebiel,
+    // v lese viac riedkych vysokých trsov. Koberec a trsy sa nepribližujú ku koľajam. Posledných 5 m pri okraji oblasti prejde
+    // na porast skúšobnej dráhy rovnako ako GrassAt.
+    public static Growth GrowthAt(double x, double z)
+    {
+        double u = x - RoadCentre(z);
+        double a = Math.Abs(u);
+        double wobbled = Math.Abs(u + 0.4 * Noise(x, z, 2.5));
+        double verge = Smoothstep(1.2, 2.0, wobbled) * (1 - Smoothstep(3.0, 4.2, wobbled));
+        double meadow = MeadowWeight(u, x, z);
+        double open = Math.Max(Math.Max(meadow, 0.6 * verge), ForestPatchOpenness * ForestPatches(x, z));
+        double turf = Lerp(0.6 * verge, 1, meadow);
+        double edge = (1 - Smoothstep(-98, -93, x)) * (1 - Smoothstep(191, 196, Math.Abs(z)));
+        return Compose(x, z, Lerp(1, open, edge), Lerp(1, turf, edge), Math.Abs(a - RutOffset));
+    }
+
+    // Porast trávy mimo lesa (skúšobná dráha): otvorená lúka bez koľají.
+    public static Growth OpenGrowthAt(double x, double z) => Compose(x, z, 1, 1, double.MaxValue);
+
+    // open (0 les, 1 otvorená tráva) mení podiely druhov, rutDistance je vzdialenosť od osi koľaje (m).
+    private static Growth Compose(double x, double z, double open, double turf, double rutDistance)
+    {
+        double tallPatch = Smoothstep(-0.40, 0.45, Noise(x - 19, z + 5, 3.5));
+        double carpetPatch = Smoothstep(-0.45, 0.35, Noise(x + 3, z + 17, 5));
+        double strawPatch = Smoothstep(0.05, 0.55, Noise(x + 23, z - 31, 4));
+        double tall = Lerp(ForestTallShare, MeadowTallShare, open) * Lerp(TallShareFloor, 1, tallPatch);
+        double carpet = Lerp(ForestCarpetShare, MeadowCarpetShare, open) * Lerp(CarpetShareFloor, 1, carpetPatch);
+        double straw = Lerp(ForestStrawShare, MeadowStrawShare, open) * strawPatch;
+        double hue = Math.Clamp(0.5 + 0.55 * Noise(x - 11, z + 29, 11) + 0.35 * Noise(x + 37, z + 7, 6), 0, 1);
+        double clear = Smoothstep(RutClearFrom, RutClearTo, rutDistance);
+        return new Growth(tall * clear, carpet * clear, straw * clear, hue, turf);
     }
 
     // Dve koľaje v osi cesty (±0.70 m) a val pri vonkajšej hrane. Volá sa po stavbe zeme a po každom jej vynulovaní.
@@ -236,6 +290,9 @@ public static class ForestArea
             }
         }
     }
+
+    // Škvrny hustejšej trávy na lesnej pôde: 0 mimo, 1 v strede škvrny.
+    private static double ForestPatches(double x, double z) => Smoothstep(0.30, 0.70, Noise(x + 5, z - 9, 7) * 0.5 + 0.5);
 
     private static bool IsMeadow(double u, double z) => u < MeadowEdgeU && z >= MeadowZMin && z <= MeadowZMax;
 

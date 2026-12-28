@@ -19,3 +19,12 @@ Hra sa spúšťa príkazom `./spusti.sh`, klávesy ukáže `H`.
 - [ ] **Svetlá:** `L` zapne svetlomety, pri brzdení sa rozsvietia zadné svetlá.
 - [ ] **Tráva v stope:** `9` (mokrá lúka), prejdi kúsok a pozri sa dozadu. Tráva v koľajach má ležať, vedľa nich stáť.
 - [ ] **Ladenie obrazu:** `F2`, skupiny slnko, hmla, farby, tráva, svetlomety a špina. Ak nájdeš lepšie hodnoty, napíš mi ich.
+
+## Časť 2: kvalita grafiky a živý les
+
+- [ ] **Voľba grafiky:** `F3` na stanici `8` prepne nízku, strednú, vysokú a ultra bez reštartu. Všímaj si, pri ktorej je hra na tvojom počítači ešte plynulá. Prvé prepnutie na novú úroveň obraz krátko zasekne. Voľba sa pamätá.
+- [ ] **Tráva:** `9` (mokrá lúka), pohľad z kapoty (`C`). Má byť hustá, s vysokými trsmi, suchými steblami a škvrnami farieb, nie ako koberec.
+- [ ] **Vietor:** postoj na lúke a sleduj trávu a koruny. Poryvy majú ísť jedným smerom. Sila sa mení v `F2`, skupina „vietor".
+- [ ] **Hmla v pásoch:** `8` na vysokej alebo ultra kvalite. Má dodať hĺbku, nie zakryť cestu. Hustota je v `F2`, skupina „hmla".
+- [ ] **Kolesá:** `1` (rovinka), nad 50 km/h sa pozri na auto zboku. Disky majú byť rozmazané, nie blikať.
+- [ ] **Celá obrazovka:** `F11`, texty majú ostať dosť veľké a obraz plynulý.

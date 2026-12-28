@@ -118,7 +118,10 @@ public partial class SelfTest : Node
         LookParams();
         OldLookSave();
         FogTuning();
+        yield return FogPatchesTuning();
+        QualityLevels();
         yield return HeadlightKey();
+        yield return WindMoves();
         yield return DirtOnCar();
         UndergrowthClearance();
         GrassInTracks();

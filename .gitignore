@@ -12,6 +12,7 @@ export/
 # Claude Code – lokálny stav
 .claude/plans/
 .claude/harness/
+.claude/reviews/
 .claude/settings.local.json
 
 # Model auta s neistou licenciou, ostáva iba na disku režiséra

@@ -146,6 +146,7 @@ public partial class Hud : CanvasLayer
         "L: svetlomety",
         "F1: telemetria (sily a preklz kolies)",
         "F2: ladenie parametrov za jazdy",
+        "F3: kvalita grafiky (nízka, stredná, vysoká, ultra)",
         "F11: celá obrazovka, H: nápoveda, Esc: koniec",
     ];
 

@@ -4,6 +4,8 @@
 shader_type spatial;
 render_mode cull_disabled, alpha_to_coverage;
 
+#include "res://shaders/wind.gdshaderinc"
+
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 // r = zakrytie svetla, g = drsnosť, b = kovovosť.
@@ -27,10 +29,8 @@ void vertex() {
     v_tint = fract(sin(dot(origin.xz, vec2(12.9898, 78.233))) * 43758.5453);
 
     float h = clamp(VERTEX.y / plant_height, 0.0, 1.0);
-    float phase = dot(origin.xz, vec2(0.31, 0.23));
-    vec2 gust = vec2(sin(TIME * 1.5 + phase), cos(TIME * 1.2 + phase * 1.3))
-        + 0.3 * vec2(sin(TIME * 2.9 + phase * 2.1), cos(TIME * 2.4 + phase * 1.7));
-    vec3 sway = vec3(gust.x, 0.0, gust.y) * wind_strength * h * h;
+    vec2 sway_xz = wind_sway(origin.xz, wind_strength, 2.2);
+    vec3 sway = vec3(sway_xz.x, 0.0, sway_xz.y) * h * h;
     // Výkyv je vo svete; do osí siete sa prepočíta späť (báza inštancie je otočenie a mierka).
     mat3 basis = mat3(MODEL_MATRIX);
     vec3 axis_scale = vec3(dot(basis[0], basis[0]), dot(basis[1], basis[1]), dot(basis[2], basis[2]));

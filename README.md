@@ -4,7 +4,7 @@ Offroad simulátor zo slovensko-ukrajinského pohraničia. Je rok 2005, večer p
 
 Jadrom hry je boj s terénom: koľaje, blato, sneh, zahrabanie a vyslobodenie navijakom. Trasu si hľadáš podľa papierovej mapy a kompasu.
 
-**Stav:** hotové je fyzikálne jadro, auto, mäkký terén a vzhľad lesa. Auto jazdí po lesnej ceste s mäkkou zemou: zabára sa, vyrýva koľaje, špiní sa, dá sa zakopať a vytiahnuť navijakom alebo nižším tlakom v pneumatikách. Nasleduje voľba kvality grafiky, počasie a voda, celý postup je v [pláne](PLAN.md).
+**Stav:** hotové je fyzikálne jadro, auto, mäkký terén, vzhľad lesa a voľba kvality grafiky. Auto jazdí po lesnej ceste s mäkkou zemou: zabára sa, vyrýva koľaje, špiní sa, dá sa zakopať a vytiahnuť navijakom alebo nižším tlakom v pneumatikách. Nasleduje podvozok a jazda mimo trate, počasie, kabína a voda, celý postup je v [pláne](PLAN.md).
 
 ## Technológia
 
@@ -41,6 +41,7 @@ Pri prvom spustení sa importujú modely a textúry, preto trvá dlhšie. Model 
 | L | svetlomety (zadné svetlá svietia aj pri brzdení) |
 | F1 | telemetria: otáčky, sily a preklz kolies |
 | F2 | ladenie všetkých parametrov za jazdy |
+| F3 | kvalita grafiky: nízka, stredná, vysoká, ultra (uloží sa) |
 | H, F11, Esc | nápoveda, celá obrazovka, koniec |
 
 Automatická skúška hry bez okna:
@@ -63,7 +64,7 @@ Akceptačné testy aj s nameranými hodnotami (zrýchlenie, maximálna rýchlos�
 dotnet test Kontraband.sln --filter FullyQualifiedName~AcceptanceTests --logger "console;verbosity=detailed"
 ```
 
-Parametre auta sú v [`game/data/vehicles/sedan14.json`](game/data/vehicles/sedan14.json). Povrchy a mäkká zem sú v [`game/data/surfaces.json`](game/data/surfaces.json), ovládanie, kamera a zvuk v [`game/data/driver.json`](game/data/driver.json), svetlo, hmla, farby a tráva v [`game/data/look.json`](game/data/look.json). Každý parameter má uvedený zdroj alebo označenie, že ide o odhad.
+Parametre auta sú v [`game/data/vehicles/sedan14.json`](game/data/vehicles/sedan14.json). Povrchy a mäkká zem sú v [`game/data/surfaces.json`](game/data/surfaces.json), ovládanie, kamera a zvuk v [`game/data/driver.json`](game/data/driver.json), svetlo, hmla, farby, tráva a vietor v [`game/data/look.json`](game/data/look.json), úrovne grafiky v [`game/data/quality.json`](game/data/quality.json). Každý parameter má uvedený zdroj alebo označenie, že ide o odhad.
 
 ## Dokumenty
 

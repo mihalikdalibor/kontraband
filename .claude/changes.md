@@ -36,3 +36,10 @@ Written by `/implement` and `/fix`, one entry per run; details in `.claude/chang
 - **Source:** `.claude/plans/2026-12-27-2212-vzhlad-lesa.md` + zadanie-offroad-v2.md, časť 11, etapa 5
 - **Detail:** `.claude/changes/C-005.md`
 - **Summary:** svetlo, hmla, PBR zem, tráva, podrast, modely stromov a auta, špina, svetlomety, hrudky a lístie; fyzika bez zmeny
+
+## C-006 — Časť 2: kvalita grafiky a živý les
+- **Status:** unreviewed
+- **Date:** 2026-12-28 · **Type:** feature · **Grade:** L + hard
+- **Source:** `.claude/plans/2026-12-28-0156-kvalita-grafiky.md` + `PLAN.md`, časť 2
+- **Detail:** `.claude/changes/C-006.md`
+- **Summary:** štyri úrovne grafiky na F3, hustejšia tráva, vietor s poryvmi, hmla v pásoch, rozmazané disky, farby podľa referencie; fyzika auta bez zmeny
