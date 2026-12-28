@@ -29,3 +29,10 @@ Written by `/implement` and `/fix`, one entry per run; details in `.claude/chang
 - **Source:** `.claude/plans/2026-12-27-1323-blato-v-hre.md` + zadanie-offroad-v2.md, časť 11, etapa 3
 - **Detail:** `.claude/changes/C-004.md`
 - **Summary:** lesná cesta s blatovými jamami, viditeľné koľaje, navijak o strom, zmena tlaku v pneumatikách v stoji, tichší motor s tlmičom; auto sa dá utopiť aj vyslobodiť
+
+## C-005 — Etapa 5a: realistický vzhľad lesa
+- **Status:** unreviewed
+- **Date:** 2026-12-28 · **Type:** feature · **Grade:** L + hard
+- **Source:** `.claude/plans/2026-12-27-2212-vzhlad-lesa.md` + zadanie-offroad-v2.md, časť 11, etapa 5
+- **Detail:** `.claude/changes/C-005.md`
+- **Summary:** svetlo, hmla, PBR zem, tráva, podrast, modely stromov a auta, špina, svetlomety, hrudky a lístie; fyzika bez zmeny

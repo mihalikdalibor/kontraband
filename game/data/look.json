@@ -1,0 +1,22 @@
+{
+  "name": "vzhľad",
+  "params": {
+    "sun.energy": { "label": "sila slnka", "value": 0.55, "unit": "×", "estimate": "odhad podľa referenčného obrázka: zamračené svetlo, slnko je len rozptýlené cez oblaky" },
+    "sun.elevation": { "label": "výška slnka nad obzorom", "value": 50, "unit": "°", "estimate": "odhad podľa referenčného obrázka: stredne vysoko, tiene sú kratšie než pri západe" },
+    "sun.softness": { "label": "mäkkosť tieňov", "value": 4, "unit": "×", "estimate": "odhad podľa referenčného obrázka: okraje tieňov sú rozmazané, nie ostré; násobok rozmazania okraja tieňa, 0 = ostrý" },
+    "sun.specular": { "label": "lesk slnka", "value": 0.1, "unit": "×", "estimate": "odhad: zamračená obloha nemá viditeľný kotúč slnka, takže slnko nesmie robiť ostré lesky na mlákach" },
+    "sky.energy": { "label": "jas oblohy", "value": 1.0, "unit": "×", "estimate": "odhad podľa referenčného obrázka: obloha je šedá a svetlá, nie prepálená" },
+    "ambient.energy": { "label": "jas okolitého svetla", "value": 1.0, "unit": "×", "estimate": "odhad podľa referenčného obrázka: tiene v lese nie sú čierne" },
+    "fog.density": { "label": "hustota hmly", "value": 0.010, "unit": "1/m", "estimate": "odhad podľa referenčného obrázka: stromy v 60 m sú napoly v hmle" },
+    "fog.brightness": { "label": "jas hmly", "value": 0.85, "unit": "×", "estimate": "odhad podľa referenčného obrázka: hmla je svetlá, mierne šedá" },
+    "fog.lowDensity": { "label": "zhustenie hmly pri zemi", "value": 0.05, "unit": "1/m", "estimate": "odhad podľa referenčného obrázka: pod 2 m je hmla hustejšia než vo výške, pri zemi asi o desatinu" },
+    "exposure": { "label": "expozícia", "value": 1.0, "unit": "×", "estimate": "odhad podľa referenčného obrázka: nič nie je prepálené ani čierne" },
+    "colour.saturation": { "label": "sýtosť farieb", "value": 0.9, "unit": "×", "estimate": "odhad podľa referenčného obrázka: tlmené šedozelené farby" },
+    "colour.contrast": { "label": "kontrast", "value": 1.05, "unit": "×", "estimate": "odhad podľa referenčného obrázka: mierne vyšší kontrast, aby cesta bola čitateľná" },
+    "ssao.intensity": { "label": "tmavé kúty (SSAO)", "value": 2.0, "unit": "×", "estimate": "odhad podľa referenčného obrázka: tmavšie miesta pod stromami a v koľajach" },
+    "grass.density": { "label": "hustota trávy", "value": 1.0, "unit": "×", "estimate": "odhad podľa referenčného obrázka: tráva pokrýva lúku, cesta zostáva voľná" },
+    "grass.distance": { "label": "dohľad trávy", "value": 45, "unit": "m", "estimate": "odhad podľa referenčného obrázka: tráva sa kreslí do tejto vzdialenosti, ďalej sa neukazuje" },
+    "headlight.energy": { "label": "jas svetlometov", "value": 6, "unit": "×", "estimate": "odhad podľa referenčného obrázka: svetlomety v hmle svietia, ale nie sú prepálené" },
+    "dirt.gain": { "label": "zašpinenie auta", "value": 1.0, "unit": "×", "estimate": "odhad podľa referenčného obrázka: špina na aute pribúda tempom podľa jazdy v blate" }
+  }
+}

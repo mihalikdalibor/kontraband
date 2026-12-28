@@ -22,6 +22,9 @@ public partial class TestTrack : Node3D
     public const byte Dirt = 2;
     public const byte Slick = 3;
 
+    // Hustota trávy (0 až 1) na trávnatej časti dráhy; na ňu pri okraji lesa prechádza aj les.
+    public const double GrassDensity = 0.6;
+
     private const float TrunkRadius = 0.22f;
     private const float TrunkLength = 7;
 
@@ -264,6 +267,33 @@ public partial class TestTrack : Node3D
             Dirt => new Color(0.353f, 0.275f, 0.204f),
             _ => new Color(0.239f, 0.275f, 0.314f),
         };
+    }
+
+    // Zmes povrchov pre mapu zmesi v TerrainView: v lese podľa lesa, inak tráva alebo hlina (cesta); pevný povrch nemá nič z mäkkých materiálov.
+    public static GroundMix MixAt(double x, double z)
+    {
+        if (ForestArea.Contains(x, z))
+        {
+            return ForestArea.MixAt(x, z);
+        }
+
+        return SurfaceAt(x, z) switch
+        {
+            Grass => new GroundMix(1, 0, 0, 0),
+            Dirt => new GroundMix(0, 0, 1, 0),
+            _ => default,
+        };
+    }
+
+    // Hustota trávy 0 až 1: v lese podľa lesa, na skúšobnej dráhe tráva 0.6 a inde nič (asfalt, betón, hlina).
+    public static double GrassAt(double x, double z)
+    {
+        if (ForestArea.Contains(x, z))
+        {
+            return ForestArea.GrassAt(x, z);
+        }
+
+        return SurfaceAt(x, z) == Grass ? GrassDensity : 0;
     }
 
     // Výšková mriežka v počiatku s bunkou 1 m pokrýva presne tie isté vrcholy ako jadro.

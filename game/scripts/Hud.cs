@@ -143,6 +143,7 @@ public partial class Hud : CanvasLayer
         "Ľavé tlačidlo myši na strom: pripne navijak, N: navíjanie zapne a zastaví, X: odhákne",
         "F5: zarovná terén a postaví stromy",
         "C: kamera za autom alebo z kapoty, pravé tlačidlo myši: otáčanie",
+        "L: svetlomety",
         "F1: telemetria (sily a preklz kolies)",
         "F2: ladenie parametrov za jazdy",
         "F11: celá obrazovka, H: nápoveda, Esc: koniec",

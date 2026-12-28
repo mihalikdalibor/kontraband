@@ -37,7 +37,7 @@ void fragment() {
     float roughness;
     float specular;
     vec3 normal;
-    ground_look(v_world, world_normal, 0.0, 0.0, albedo, roughness, specular, normal);
+    ground_look(v_world, length(VERTEX), world_normal, 0.0, 0.0, albedo, roughness, specular, normal);
     ALBEDO = albedo;
     ROUGHNESS = roughness;
     SPECULAR = specular;

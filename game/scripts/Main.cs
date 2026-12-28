@@ -24,13 +24,15 @@ public partial class Main : Node3D
     private const double WinchPickMargin = 3;
     // Tlak sa mení iba pri pomalej jazde (m/s); rýchlejšie sa zmena odmietne.
     private const double MaxPressureSpeed = 1.5;
+    // Padajúce lístie: stred jeho oblasti je tejto výšky (m) nad ťažiskom auta.
+    private const float LeafHeightAboveCar = 7;
 
-    // Slová za --shot za sekundami: jazda, vlavo, vpravo, kapota, predok, pomoc, telemetria, ladenie, navijak.
+    // Slová za --shot za sekundami: jazda, vlavo, vpravo, kapota, predok, pomoc, telemetria, ladenie, navijak, svetla.
     private static readonly string[] ShotWords =
-        ["jazda", "vlavo", "vpravo", "kapota", "predok", "pomoc", "telemetria", "ladenie", "navijak"];
+        ["jazda", "vlavo", "vpravo", "kapota", "predok", "pomoc", "telemetria", "ladenie", "navijak", "svetla"];
 
     private sealed record ShotRequest(
-        string Path, int Station, double Seconds, bool Drive, double Steer, ChaseCamera.ViewMode View, bool Help, bool ShowTelemetry, bool ShowTuning, bool Winch);
+        string Path, int Station, double Seconds, bool Drive, double Steer, ChaseCamera.ViewMode View, bool Help, bool ShowTelemetry, bool ShowTuning, bool Winch, bool Lights);
 
     private ShotRequest? _shot;
     private bool _runSelfTest;
@@ -51,10 +53,20 @@ public partial class Main : Node3D
     // Verzia ladenia, s ktorou sa naposledy kreslila mapa vlhkosti, a posun vlhkosti, ktorý sa pri tom použil.
     private int _moistureVersion;
     private double _moistureOffset;
+    // Verzia ladenia, s ktorou sa naposledy prenieslo nastavenie vzhľadu do svetla a prostredia.
+    private int _lookVersion;
     private CarVisual _visual = null!;
     // Výška ťažiska a polomer kolesa, s ktorými bol vzhľad postavený; pri zmene sa postaví nanovo.
     private double _visualCg;
     private double _visualRadius;
+    // Špina auta: krokuje sa v každom kroku sveta z telemetrie kolies (preklz, zarazenie, vlhkosť pod kolesom).
+    private readonly DirtModel _dirt = new();
+    private readonly double[] _wheelSlip = new double[DirtModel.Zones];
+    private readonly double[] _wheelSinkage = new double[DirtModel.Zones];
+    private readonly double[] _wheelMoisture = new double[DirtModel.Zones];
+
+    // Svetlomety sú zapnuté (kláves L); v --headless sa nič nerozsvieti, ale stav sa drží.
+    public bool HeadlightsOn { get; private set; }
 
     public CarBody Car { get; private set; } = null!;
 
@@ -65,6 +77,11 @@ public partial class Main : Node3D
     public TerrainView Terrain { get; private set; } = null!;
 
     public TreeStand Trees { get; private set; } = null!;
+
+    public Undergrowth Undergrowth { get; private set; } = null!;
+
+    // Tráva sa nevytvára v --headless (bez grafiky nemá účinok).
+    public GrassField? Grass { get; private set; }
 
     public WinchControl Winch { get; private set; } = null!;
 
@@ -86,6 +103,12 @@ public partial class Main : Node3D
     // Zvuk sa nevytvára v --headless (bez zvukového výstupu).
     public CarAudio? Audio { get; private set; }
 
+    // Svetlo, obloha a hmla sa nevytvárajú v --headless (bez grafiky nemajú účinok).
+    public SceneLook? Look { get; private set; }
+
+    // Špina auta; skúška vzhľadu z nej číta zóny kolies a karosériu.
+    public DirtModel Dirt => _dirt;
+
     public override void _Ready()
     {
         // Čísla v hre a vo výpise majú desatinnú bodku bez ohľadu na jazyk systému.
@@ -103,9 +126,10 @@ public partial class Main : Node3D
             var vehicleParams = LoadParams("res://data/vehicles/sedan14.json");
             var driverParams = LoadParams("res://data/driver.json");
             var surfaceParams = LoadParams("res://data/surfaces.json");
+            var lookParams = LoadParams("res://data/look.json");
             _driverParams = driverParams;
             _surfaceParams = surfaceParams;
-            Tuning = new TuningStore(vehicleParams, driverParams, surfaceParams, SavedFileFor());
+            Tuning = new TuningStore(vehicleParams, driverParams, surfaceParams, lookParams, SavedFileFor());
             // Uložené ladenie sa načíta iba v normálnej hre; skúška a snímka vždy štartujú z pôvodných hodnôt.
             if (_shot == null && !_runSelfTest)
             {
@@ -116,12 +140,22 @@ public partial class Main : Node3D
             Track = new TestTrack(Tuning.Soil);
             AddChild(Track);
             Ground = Track.Ground;
-            Terrain = new TerrainView(Ground, TestTrack.ColourAt);
+            Terrain = new TerrainView(Ground, TestTrack.ColourAt, TestTrack.MixAt);
             AddChild(Terrain);
             _moistureVersion = Tuning.Version;
             _moistureOffset = Tuning.Soil.MoistureOffset;
             Trees = new TreeStand(ForestArea.Trees, Ground);
             AddChild(Trees);
+            // Podrast má kolízie aj v --headless; tráva je iba obraz a bez grafiky sa nevytvára.
+            Undergrowth = new Undergrowth(Ground, ForestArea.Trees);
+            AddChild(Undergrowth);
+            if (DisplayServer.GetName() != "headless")
+            {
+                Grass = new GrassField(Ground, TestTrack.GrassAt, Tuning.Look);
+                Terrain.ChunkRedrawn += Grass.OnChunkRedrawn;
+                AddChild(Grass);
+            }
+
             BuildCar(Tuning.Controls);
             Winch = new WinchControl(Car, Trees, Ground, _surfaceParams) { WinchRange = Config.WinchRange };
             AddChild(Winch);
@@ -144,7 +178,8 @@ public partial class Main : Node3D
             {
                 Audio = new CarAudio(Car, Ground, driverParams);
                 AddChild(Audio);
-                AddChild(new MudSpray(Car, () => Config));
+                AddChild(new MudSpray(Car, () => Config, Ground));
+                AddChild(new FallingLeaves(LeafFocus));
             }
 
             if (_shot != null)
@@ -160,6 +195,7 @@ public partial class Main : Node3D
 
                 Telemetry.Visible = _shot.ShowTelemetry;
                 TuningPanel.Visible = _shot.ShowTuning;
+                SetHeadlights(_shot.Lights);
             }
             else
             {
@@ -174,6 +210,9 @@ public partial class Main : Node3D
         catch (Exception e) when (e is FormatException or ArgumentException or InvalidOperationException or KeyNotFoundException or JsonException)
         {
             GD.PushError($"Hra sa nedá spustiť: {e.Message}");
+            // Scéna je napoly postavená (napr. chýba model auta), takže sa nič nesmie spúšťať, kým hra končí.
+            SetProcess(false);
+            SetPhysicsProcess(false);
             GetTree().Quit(1);
         }
     }
@@ -199,6 +238,12 @@ public partial class Main : Node3D
                     _moistureOffset = Tuning.Soil.MoistureOffset;
                     Terrain.RefreshMoisture();
                 }
+            }
+
+            if (Tuning.Version != _lookVersion)
+            {
+                _lookVersion = Tuning.Version;
+                Look?.Apply();
             }
 
             Winch.WinchRange = Config.WinchRange;
@@ -237,6 +282,8 @@ public partial class Main : Node3D
             {
                 TryChangePressure(direction, delta);
             }
+
+            StepDirt(delta);
         }
 
         if (_shot is { Winch: true } && !_shotWinchDone && _shotElapsed >= ShotWinchSeconds)
@@ -305,6 +352,9 @@ public partial class Main : Node3D
             case Key.C:
                 Camera.Mode = Camera.Mode == ChaseCamera.ViewMode.Chase ? ChaseCamera.ViewMode.Hood : ChaseCamera.ViewMode.Chase;
                 break;
+            case Key.L when !TypingInPanel:
+                SetHeadlights(!HeadlightsOn);
+                break;
             case Key.H:
                 Hud.ToggleHelp();
                 break;
@@ -369,7 +419,7 @@ public partial class Main : Node3D
                 case "--shot":
                     if (i + 3 >= args.Length)
                     {
-                        GD.PrintErr("Použitie: --shot <súbor.png> <stanica> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [pomoc] [telemetria] [ladenie] [navijak]");
+                        GD.PrintErr("Použitie: --shot <súbor.png> <stanica> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [pomoc] [telemetria] [ladenie] [navijak] [svetla]");
                         return false;
                     }
 
@@ -398,7 +448,7 @@ public partial class Main : Node3D
                     i = next - 1;
                     break;
                 default:
-                    GD.PrintErr($"Neznámy argument \"{args[i]}\". Platné: --selftest, --shot <súbor.png> <stanica> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [pomoc] [telemetria] [ladenie] [navijak].");
+                    GD.PrintErr($"Neznámy argument \"{args[i]}\". Platné: --selftest, --shot <súbor.png> <stanica> <sekundy> [jazda] [vlavo|vpravo] [kapota|predok] [pomoc] [telemetria] [ladenie] [navijak] [svetla].");
                     return false;
             }
         }
@@ -449,7 +499,8 @@ public partial class Main : Node3D
             words.Contains("pomoc"),
             words.Contains("telemetria"),
             words.Contains("ladenie"),
-            words.Contains("navijak"));
+            words.Contains("navijak"),
+            words.Contains("svetla"));
         return true;
     }
 
@@ -477,28 +528,14 @@ public partial class Main : Node3D
 
     private void BuildEnvironment()
     {
-        // Zamračená obloha a jemná hmla podľa referencie: tlmené šedozelené farby, mäkké tiene.
-        var sun = new DirectionalLight3D
+        if (DisplayServer.GetName() == "headless")
         {
-            RotationDegrees = new Vector3(-50, -30, 0),
-            ShadowEnabled = true,
-            ShadowBlur = 3,
-            LightEnergy = 0.6f,
-        };
-        AddChild(sun);
+            return;
+        }
 
-        var environment = new Godot.Environment
-        {
-            BackgroundMode = Godot.Environment.BGMode.Color,
-            BackgroundColor = new Color(0.62f, 0.65f, 0.66f),
-            AmbientLightSource = Godot.Environment.AmbientSource.Color,
-            AmbientLightColor = new Color(0.72f, 0.75f, 0.76f),
-            AmbientLightEnergy = 0.7f,
-            FogEnabled = true,
-            FogLightColor = new Color(0.66f, 0.69f, 0.70f),
-            FogDensity = 0.004f,
-        };
-        AddChild(new WorldEnvironment { Environment = environment });
+        Look = new SceneLook(Tuning.Look);
+        AddChild(Look);
+        _lookVersion = Tuning.Version;
     }
 
     private void BuildCar(ControlConfig controls)
@@ -511,7 +548,7 @@ public partial class Main : Node3D
 
     private void BuildVisual()
     {
-        _visual = new CarVisual(Car, Config);
+        _visual = new CarVisual(Car, Config, _dirt, Tuning.Look) { Headlights = HeadlightsOn };
         AddChild(_visual);
         _visualCg = Config.BodyCgHeight;
         _visualRadius = Config.TyreRadius;
@@ -555,9 +592,45 @@ public partial class Main : Node3D
     {
         var station = TestTrack.Stations[index];
         Car.PlaceAt(station.X, station.Z, station.Heading);
+        // Na stanici sa auto umyje; mokro v zemi ostane, lebo je to vlastnosť zeme.
+        _dirt.Clean();
         _currentStation = index;
         Camera.Snap();
         Hud.ShowStation(station.Name);
+    }
+
+    // Svetlomety (kláves L, skúška a snímka slovom svetla); model a svetlá v scéne ich zapnú v CarVisual.
+    private void SetHeadlights(bool on)
+    {
+        HeadlightsOn = on;
+        if (_visual != null)
+        {
+            _visual.Headlights = on;
+        }
+    }
+
+    // Špina auta: jeden krok sveta z telemetrie kolies. Vlhkosť pod každým kolesom je z mapy zeme, prísun z look (dirt.gain).
+    private void StepDirt(double delta)
+    {
+        var vehicle = Car.Vehicle;
+        for (int i = 0; i < DirtModel.Zones; i++)
+        {
+            var telemetry = vehicle.GetWheel(i);
+            var contact = vehicle.Position + vehicle.Orientation.Rotate(vehicle.GetWheelPose(i).LocalPosition);
+            _wheelSlip[i] = telemetry.SoilSlipSpeed;
+            _wheelSinkage[i] = telemetry.Sinkage;
+            _wheelMoisture[i] = Ground.MoistureAt(contact.X, contact.Z);
+        }
+
+        _dirt.GainRate = Math.Max(0, Tuning.Look["dirt.gain"]);
+        _dirt.Step(delta, vehicle.LinearVelocity.Length, _wheelSlip, _wheelSinkage, _wheelMoisture);
+    }
+
+    // Stred padajúceho lístia: nad kamerou, vo výške LeafHeightAboveCar nad ťažiskom auta.
+    private Vector3 LeafFocus()
+    {
+        var camera = Camera.GlobalPosition;
+        return new Vector3(camera.X, CarPosition().Y + LeafHeightAboveCar, camera.Z);
     }
 
     // Zmena tlaku držaním V (−1, upúšťa) alebo F (+1, dofukuje). Mení sa iba v stoji; pri rýchlejšej jazde vráti false a ohlási to.

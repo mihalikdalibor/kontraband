@@ -34,8 +34,12 @@ fi
 dotnet build "$project/Kontraband.Game.csproj" --nologo -v quiet
 
 # Pri prvom spustení Godot najprv vytvorí svoju medzipamäť (.godot/), inak nenájde skripty.
-if [ ! -f "$project/.godot/uid_cache.bin" ]; then
+# Import sa spúšťa znova, keď sa zmenia podklady v game/assets; značka sa dotkne až po úspešnom importe,
+# lebo import prepisuje súbory .import.
+stamp="$project/.godot/assets-imported"
+if [ ! -f "$project/.godot/uid_cache.bin" ] || [ ! -f "$stamp" ] || [ -n "$(find "$project/assets" -newer "$stamp" -print -quit)" ]; then
     "$godot" --headless --path "$project" --import
+    touch "$stamp"
 fi
 
 exec "$godot" --path "$project" "$@"

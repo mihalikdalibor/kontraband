@@ -7,18 +7,20 @@ using Kontraband.Physics;
 
 namespace Kontraband.Game;
 
-// Ladenie za jazdy: drží tri dátové súbory (auto, vodič, povrchy) a ich pôvodné hodnoty. Zmena sa najprv zloží do
-// konfigurácie a až potom sa zapíše; chybná hodnota sa vráti späť a hláška ostane v Status. Do auta sa zmeny prenesú
-// v najbližšom kroku sveta (ApplyPending), lebo zmena výšky ťažiska posúva teleso v Jolte.
+// Ladenie za jazdy: drží štyri dátové súbory (auto, vodič, povrchy, vzhľad) a ich pôvodné hodnoty. Zmena sa najprv zloží
+// do konfigurácie a až potom sa zapíše; chybná hodnota sa vráti späť a hláška ostane v Status. Do auta sa zmeny prenesú
+// v najbližšom kroku sveta (ApplyPending), lebo zmena výšky ťažiska posúva teleso v Jolte. Vzhľad nič neskladá,
+// SceneLook číta svoje hodnoty priamo pri každom Apply.
 public sealed class TuningStore
 {
     public const string VehicleSection = "sedan14";
     public const string DriverSection = "driver";
     public const string SurfaceSection = "surfaces";
+    public const string LookSection = "look";
     public const string SavedFileName = "ladenie.json";
     public const string SelfTestFileName = "ladenie-test.json";
 
-    private static readonly string[] Sections = [VehicleSection, DriverSection, SurfaceSection];
+    private static readonly string[] Sections = [VehicleSection, DriverSection, SurfaceSection, LookSection];
     // Rozsahy zorného uhla (°). Súčet so pridaním pri rýchlosti môže byť až 160°, kamera ho ohraničí na 150°.
     private const int CameraFovMin = 30;
     private const int CameraFovMax = 120;
@@ -27,6 +29,7 @@ public sealed class TuningStore
     private readonly ParamSet _vehicle;
     private readonly ParamSet _driver;
     private readonly ParamSet _surfaces;
+    private readonly ParamSet _look;
     private readonly string? _fileName;
     private readonly List<TuningEntry> _entries = new();
     private readonly Dictionary<(string Section, string Key), TuningEntry> _byKey = new();
@@ -35,14 +38,16 @@ public sealed class TuningStore
     private bool _surfacesDirty;
 
     // Súbor je relatívny k user://; null znamená, že ukladanie a načítanie sú vypnuté (--shot).
-    public TuningStore(ParamSet vehicle, ParamSet driver, ParamSet surfaces, string? fileName)
+    public TuningStore(ParamSet vehicle, ParamSet driver, ParamSet surfaces, ParamSet look, string? fileName)
     {
         ArgumentNullException.ThrowIfNull(vehicle);
         ArgumentNullException.ThrowIfNull(driver);
         ArgumentNullException.ThrowIfNull(surfaces);
+        ArgumentNullException.ThrowIfNull(look);
         _vehicle = vehicle;
         _driver = driver;
         _surfaces = surfaces;
+        _look = look;
         _fileName = fileName;
         Config = VehicleConfig.From(vehicle);
         Controls = ControlConfig.From(driver);
@@ -50,6 +55,7 @@ public sealed class TuningStore
         AddEntries(VehicleSection, vehicle);
         AddEntries(DriverSection, driver);
         AddEntries(SurfaceSection, surfaces);
+        AddEntries(LookSection, look);
     }
 
     public VehicleConfig Config { get; private set; }
@@ -58,6 +64,9 @@ public sealed class TuningStore
 
     // Zem a povrchy; overené pri každej zmene, takže ApplyPending ju môže bez kontroly poslať do zeme.
     public SoilConfig Soil { get; private set; }
+
+    // Vzhľad (look.json); hodnoty číta SceneLook.Apply, ktoré Main volá po každej zmene.
+    public ParamSet Look => _look;
 
     public IReadOnlyList<TuningEntry> Entries => _entries;
 
@@ -431,6 +440,8 @@ public sealed class TuningStore
                 Controls = ControlConfig.From(_driver);
                 _controlsDirty = true;
                 break;
+            case LookSection:
+                break;
             default:
                 Soil = SoilConfig.From(_surfaces);
                 _surfacesDirty = true;
@@ -507,6 +518,30 @@ public sealed class TuningStore
             case "soil.moistureOffset":
                 CheckRange(entry, value, -1, 1);
                 break;
+            // Vzhľad: výška slnka v stupňoch, mäkkosť tieňov ako násobok rozmazania, hmla na meter, expozícia a úprava farieb, dohľad trávy v metroch.
+            case "sun.elevation":
+                CheckRange(entry, value, 5, 90);
+                break;
+            case "sun.softness":
+                CheckRange(entry, value, 0, 10);
+                break;
+            case "fog.density":
+                CheckRange(entry, value, 0, 0.1);
+                break;
+            case "fog.lowDensity":
+                CheckRange(entry, value, 0, 1);
+                break;
+            case "exposure":
+                CheckRange(entry, value, 0.1, 5);
+                break;
+            case "colour.saturation":
+            case "colour.contrast":
+            case "grass.density":
+                CheckRange(entry, value, 0, 2);
+                break;
+            case "grass.distance":
+                CheckRange(entry, value, 10, 80);
+                break;
             default:
                 // Súčinitele trenia povrchov; uhly zeme (soil.frictionAngle…) sú iné veličiny a stráži ich SoilConfig.
                 if (entry.Section == SurfaceSection && (key.EndsWith(".friction") || key.EndsWith(".frictionWet")))
@@ -547,6 +582,7 @@ public sealed class TuningStore
     {
         VehicleSection => _vehicle,
         DriverSection => _driver,
+        LookSection => _look,
         _ => _surfaces,
     };
 

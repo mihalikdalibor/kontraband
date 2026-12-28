@@ -6,10 +6,16 @@ using static Kontraband.Game.GodotConvert;
 
 namespace Kontraband.Game;
 
-// Vzhľad auta: karoséria s podbehmi, kabína a kolesá. Je to samostatný uzol, počiatok je ťažisko, takže sa dá
-// presne porovnať s jadrom. Auto nemá logo ani názov značky.
+// Vzhľad auta: model z podkladu (CarModel), a keď ho niet alebo ide hra bez grafiky, vlastná karoséria s podbehmi, kabína
+// a kolesá. Je to samostatný uzol, počiatok je ťažisko, takže sa dá presne porovnať s jadrom. Auto nemá logo ani názov značky.
 public partial class CarVisual : Node3D
 {
+    // Skupina, v ktorej je vzhľad auta; kamera z nej berie miesto kapoty.
+    public const string Group = "car_visual";
+
+    // Od tohto brzdenia (0 až 1) svietia brzdové svetlá.
+    private const double BrakeLightThreshold = 0.05;
+
     private const float TyreWidth = 0.175f;
     private const float RimRadius = 0.18f;
     private const float BodyHalfWidth = 0.82f;
@@ -35,21 +41,39 @@ public partial class CarVisual : Node3D
 
     private static readonly Color Paint = new(0.50f, 0.13f, 0.11f);
     private static readonly Color Dirt = new(0.30f, 0.22f, 0.14f);
-    private static readonly Color Glass = new(0.06f, 0.07f, 0.08f);
+    // Sklo má alfu 0.25: to je podiel špiny na skle, ktorý shader dostane z vrcholu (náhradné auto).
+    private static readonly Color Glass = new(0.06f, 0.07f, 0.08f, 0.25f);
     private static readonly Color Arch = new(0.03f, 0.03f, 0.03f);
     private static readonly Color Chrome = new(0.42f, 0.42f, 0.44f);
     private static readonly Color HeadLight = new(0.95f, 0.95f, 0.88f);
     private static readonly Color TailLight = new(0.70f, 0.05f, 0.04f);
+    // Svetlá sa špinia najviac na 60 % (ako v CarModel).
+    private const float LampDirt = 0.6f;
 
     private readonly CarBody _car;
+    private readonly DirtModel _dirt;
+    private readonly ParamSet _look;
     private readonly Node3D[] _wheels = new Node3D[4];
+    private readonly CarModel? _model;
+    // Materiály náhradného auta (karoséria, svetlá, kolesá); bez modelu sa im nastavuje špina a inverzia auta.
+    private readonly List<ShaderMaterial> _fallback = new();
+    private CarModel.DirtSent _fallbackDirt;
+    private ShaderMaterial? _headLamp;
+    private ShaderMaterial? _tailLamp;
+    private CarLights? _lights;
 
-    public CarVisual(CarBody car, VehicleConfig config)
+    // Špina čerpá z DirtModel; look dáva hodnoty svetiel (headlight.energy). Obe sú od Main.
+    public CarVisual(CarBody car, VehicleConfig config, DirtModel dirt, ParamSet look)
     {
         ArgumentNullException.ThrowIfNull(car);
         ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(dirt);
+        ArgumentNullException.ThrowIfNull(look);
         _car = car;
+        _dirt = dirt;
+        _look = look;
         float cg = (float)config.BodyCgHeight;
+        AddToGroup(Group);
 
         var rest = new Vector3[4];
         for (int i = 0; i < rest.Length; i++)
@@ -57,16 +81,57 @@ public partial class CarVisual : Node3D
             rest[i] = RestPosition(car, i);
         }
 
-        AddChild(BuildBody(cg, rest));
-        var rubber = new StandardMaterial3D { AlbedoColor = new Color(0.07f, 0.07f, 0.07f), Roughness = 0.9f };
-        var rim = new StandardMaterial3D { AlbedoColor = new Color(0.80f, 0.81f, 0.83f), Roughness = 0.4f };
-        var hole = new StandardMaterial3D { AlbedoColor = new Color(0.02f, 0.02f, 0.02f), Roughness = 0.8f };
+        if (CarModel.IsAvailable)
+        {
+            _model = new CarModel(rest, (float)config.TyreRadius, cg);
+            AddChild(_model);
+            AddLights(_model.HeadlampPositions, _model.TaillampPositions);
+            return;
+        }
+
+        // Náhradné auto: karoséria s farbou z vrcholov (variant shadera), svetlá a kolesá majú vlastné materiály s tou istou špinou.
+        float groundY = -cg;
+        var bodyPaint = CarModel.NewMaterial(CarModel.VertexColourDefine, Vector3.One, 0.6f, 0, 1, groundY, rest);
+        _fallback.Add(bodyPaint);
+        AddChild(BuildBody(cg, rest, bodyPaint));
+        _headLamp = FallbackPaint(Linear(HeadLight), 0.2f, LampDirt, -1);
+        _tailLamp = FallbackPaint(Linear(TailLight), 0.2f, LampDirt, -1);
+        AddChild(BuildLamp(cg, true));
+        AddChild(BuildLamp(cg, false));
+        AddLights(
+            new[] { HeadAt(-1, cg), HeadAt(1, cg) },
+            new[] { TailAt(-1, cg), TailAt(1, cg) });
+
+        var rubber = new Color(0.07f, 0.07f, 0.07f);
+        var rim = new Color(0.80f, 0.81f, 0.83f);
+        var hole = new Color(0.02f, 0.02f, 0.02f);
         for (int i = 0; i < 4; i++)
         {
-            _wheels[i] = BuildWheel(i, (float)config.TyreRadius, rubber, rim, hole);
+            _wheels[i] = BuildWheel(
+                i,
+                (float)config.TyreRadius,
+                FallbackPaint(Linear(rubber), 0.9f, 1, i),
+                FallbackPaint(Linear(rim), 0.4f, 1, i),
+                FallbackPaint(Linear(hole), 0.8f, 1, i));
             AddChild(_wheels[i]);
         }
+
+        ShaderMaterial FallbackPaint(Vector3 colour, float roughness, float share, int wheel)
+        {
+            var material = CarModel.NewMaterial("", colour, roughness, 0, share, groundY, rest, wheel);
+            _fallback.Add(material);
+            return material;
+        }
     }
+
+    // Model auta z podkladu; bez neho (chýba podklad, --headless) je null a kreslí sa náhradné auto.
+    public CarModel? Model => _model;
+
+    // Svetlomety sú zapnuté (kláves L); ovláda ich hra, model ich rozsvieti a svetlá v scéne sa zapnú.
+    public bool Headlights { get; set; }
+
+    // Poloha a natočenie kamery z kapoty v osiach auta, ak je model; inak null a kamera berie svoju pevnú polohu.
+    public Transform3D? HoodCamera => _model?.HoodCamera;
 
     // Vzhľad kolesa: najprv natočenie volantom okolo zvislej osi, potom otočenie okolo osi kolesa (X).
     // Natočenie je kladné doprava: predné koleso pri volante doprava smeruje k +X.
@@ -75,12 +140,93 @@ public partial class CarVisual : Node3D
 
     public override void _Process(double delta)
     {
-        GlobalTransform = _car.VisualTransform;
+        var transform = _car.VisualTransform;
+        GlobalTransform = transform;
         for (int i = 0; i < _wheels.Length; i++)
         {
             var pose = _car.GetVisualWheel(i);
-            _wheels[i].Transform = new Transform3D(WheelBasis(pose), ToGodot(pose.LocalPosition));
+            if (_model != null)
+            {
+                _model.PoseWheel(i, WheelBasis(pose), ToGodot(pose.LocalPosition));
+            }
+            else
+            {
+                _wheels[i].Transform = new Transform3D(WheelBasis(pose), ToGodot(pose.LocalPosition));
+            }
         }
+
+        bool brake = _car.Vehicle.Inputs.Brake > BrakeLightThreshold;
+        float body = (float)_dirt.Body;
+        var zones = new Vector4((float)_dirt.Zone(0), (float)_dirt.Zone(1), (float)_dirt.Zone(2), (float)_dirt.Zone(3));
+        if (_model != null)
+        {
+            _model.Update(transform, Headlights, brake, body, zones);
+        }
+        else
+        {
+            UpdateFallback(transform, brake, body, zones);
+        }
+
+        _lights?.Set(Headlights, brake);
+    }
+
+    // Náhradné auto: každý materiál dostane inverziu auta (pre špinu) a stav špiny; svetlá svietia ako na modeli.
+    private void UpdateFallback(Transform3D transform, bool brake, float body, Vector4 zones)
+    {
+        var inverse = transform.AffineInverse();
+        bool sendDirt = _fallbackDirt.Changed(body, zones);
+        foreach (var material in _fallback)
+        {
+            material.SetShaderParameter(CarModel.CarInverseParam, inverse);
+            if (sendDirt)
+            {
+                material.SetShaderParameter(CarModel.BodyParam, body);
+                material.SetShaderParameter(CarModel.ZonesParam, zones);
+            }
+        }
+
+        if (_headLamp != null && _tailLamp != null)
+        {
+            CarModel.SetLampEmission(_headLamp, _tailLamp, Headlights, brake);
+        }
+    }
+
+    // Svetlá v scéne (CarLights); v --headless sa nevytvárajú a ostáva len stav Headlights.
+    private void AddLights(IReadOnlyList<Vector3> heads, IReadOnlyList<Vector3> tails)
+    {
+        if (DisplayServer.GetName() == "headless")
+        {
+            return;
+        }
+
+        _lights = new CarLights(heads, tails, _look);
+        AddChild(_lights);
+    }
+
+    // Stredy svetiel náhradného auta v osiach auta; side je −1 ľavé, 1 pravé. Miesta sa zhodujú s plochami svetiel.
+    private static Vector3 HeadAt(int side, float cg) => new(side * 0.52f, 0.56f - cg, -1.93f);
+
+    private static Vector3 TailAt(int side, float cg) => new(side * 0.56f, 0.62f - cg, 2.21f);
+
+    // Barva zo sRGB do lineárnej (pre shader); mocnina 2.2 na náhradnom aute stačí.
+    private static Vector3 Linear(Color colour) => new(Mathf.Pow(colour.R, 2.2f), Mathf.Pow(colour.G, 2.2f), Mathf.Pow(colour.B, 2.2f));
+
+    // Svetlá náhradného auta: predná a zadná dvojica obdĺžnikov, každá s vlastným materiálom (žiara podľa stavu).
+    private MeshInstance3D BuildLamp(float cg, bool front)
+    {
+        var tool = new SurfaceTool();
+        tool.Begin(Mesh.PrimitiveType.Triangles);
+        var half = front ? new Vector3(0.14f, 0.04f, 0.02f) : new Vector3(0.15f, 0.06f, 0.02f);
+        foreach (int side in new[] { -1, 1 })
+        {
+            AddBox(tool, front ? HeadAt(side, cg) : TailAt(side, cg), half, Colors.White);
+        }
+
+        return new MeshInstance3D
+        {
+            Mesh = tool.Commit(),
+            MaterialOverride = front ? _headLamp : _tailLamp,
+        };
     }
 
     // Pokojová poloha kolesa: aktuálna poloha bez pruženia, takže podbehy stoja na karosérii.
@@ -91,7 +237,8 @@ public partial class CarVisual : Node3D
         return ToGodot(new Vec3(pose.LocalPosition.X, pose.LocalPosition.Y - travel, pose.LocalPosition.Z));
     }
 
-    private static MeshInstance3D BuildBody(float cg, Vector3[] rest)
+    // Karoséria náhradného auta: farba z vrcholov, alfa vrcholu je podiel špiny (sklo 0.25); svetlá sú zvlášť (BuildLamp).
+    private static MeshInstance3D BuildBody(float cg, Vector3[] rest, Material paint)
     {
         var tool = new SurfaceTool();
         tool.Begin(Mesh.PrimitiveType.Triangles);
@@ -139,23 +286,14 @@ public partial class CarVisual : Node3D
         AddQuad(tool, lrl, lfl, ufl, url, cabinInterior, Glass);
         AddQuad(tool, ufl, ufr, urr, url, cabinInterior, Paint);
 
-        // Svetlá a nárazníky; svetlá vpredu sú svetlé, vzadu červené.
-        AddBox(tool, new Vector3(-0.52f, 0.56f - cg, -1.93f), new Vector3(0.14f, 0.04f, 0.02f), HeadLight);
-        AddBox(tool, new Vector3(0.52f, 0.56f - cg, -1.93f), new Vector3(0.14f, 0.04f, 0.02f), HeadLight);
-        AddBox(tool, new Vector3(-0.56f, 0.62f - cg, 2.21f), new Vector3(0.15f, 0.06f, 0.02f), TailLight);
-        AddBox(tool, new Vector3(0.56f, 0.62f - cg, 2.21f), new Vector3(0.15f, 0.06f, 0.02f), TailLight);
+        // Nárazníky; svetlá sú zvlášť (BuildLamp), aby svietili.
         AddBox(tool, new Vector3(0, 0.24f - cg, -1.95f), new Vector3(0.74f, 0.06f, 0.06f), Chrome);
         AddBox(tool, new Vector3(0, 0.26f - cg, 2.25f), new Vector3(0.74f, 0.07f, 0.05f), Chrome);
 
         return new MeshInstance3D
         {
             Mesh = tool.Commit(),
-            MaterialOverride = new StandardMaterial3D
-            {
-                VertexColorUseAsAlbedo = true,
-                VertexColorIsSrgb = true,
-                Roughness = 0.6f,
-            },
+            MaterialOverride = paint,
         };
     }
 
@@ -266,7 +404,7 @@ public partial class CarVisual : Node3D
         new(x, centre.Y + ArchCutRadius * (float)Math.Sin(angle), centre.Z + ArchCutRadius * (float)Math.Cos(angle));
 
     // Koleso: pneumatika, svetlý disk a päť tmavých otvorov na vonkajšej strane, aby bolo vidieť otáčanie.
-    private static Node3D BuildWheel(int index, float radius, StandardMaterial3D rubber, StandardMaterial3D rim, StandardMaterial3D hole)
+    private static Node3D BuildWheel(int index, float radius, Material rubber, Material rim, Material hole)
     {
         // Párne koleso je vľavo (−X), nepárne vpravo (+X); disk a otvory sú na strane od stredu auta.
         float side = index % 2 == 0 ? -1 : 1;

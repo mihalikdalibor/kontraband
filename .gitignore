@@ -13,3 +13,6 @@ export/
 .claude/plans/
 .claude/harness/
 .claude/settings.local.json
+
+# Model auta s neistou licenciou, ostáva iba na disku režiséra
+game/assets/car/

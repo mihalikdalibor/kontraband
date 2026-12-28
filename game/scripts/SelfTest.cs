@@ -115,6 +115,14 @@ public partial class SelfTest : Node
         yield return PanelInput();
         yield return PanelSave();
         yield return ForestAndMud();
+        LookParams();
+        OldLookSave();
+        FogTuning();
+        yield return HeadlightKey();
+        yield return DirtOnCar();
+        UndergrowthClearance();
+        GrassInTracks();
+        TreesBesideRoad();
         yield return Totals();
     }
 

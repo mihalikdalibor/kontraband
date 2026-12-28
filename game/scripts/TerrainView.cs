@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using Godot;
 using Kontraband.Physics;
@@ -7,17 +8,23 @@ namespace Kontraband.Game;
 
 // Zem na obrazovke. Pôvodná sieť (mriežka 1 m) pokrýva celú mapu; tam, kde sa zem zmenila, ju prekryje jemný blok 4 × 4 m
 // so sieťou po 6.25 cm, ktorej výška ide z jadra (DeformableGround.CopyChunk). Pôvodná sieť sa v takom bloku nekreslí.
+// Vzhľad dávajú materiály (tráva, lístie, cesta, blato, asfalt) podľa mapy zmesi; skladá ich ground_common.gdshaderinc.
 public partial class TerrainView : Node3D
 {
     // Najviac toľko blokov sa prekreslí za snímku; Flush spracuje všetky naraz.
     private const int MaxChunksPerFrame = 8;
     private const int MeshVertices = DeformableGround.ChunkCells + 1;
     private const int DetailSize = 512;
-    // Zosilnenie sklonu šumu pri uložení do textúry (sklon 1 / 5 na pixel je plný rozsah).
-    private const float DetailGain = 5;
+
+    // Materiály zeme: názov súborov v assets/ground; poradie je poradie uniformov v shaderi.
+    private static readonly string[] SurfaceNames = ["grass", "litter", "road", "mud", "asphalt"];
 
     private readonly DeformableGround _ground;
     private readonly Func<double, double, Color> _colourAt;
+    private readonly Func<double, double, GroundMix> _mixAt;
+    // Pre každý materiál dvojica textúr: albedo s výškou v alfa kanáli a normála s drsnosťou.
+    private readonly Texture2D[] _albedoHeight = new Texture2D[SurfaceNames.Length];
+    private readonly Texture2D[] _normalRough = new Texture2D[SurfaceNames.Length];
     private readonly int _chunkColumns;
     private readonly int _chunkRows;
     private readonly FineChunk?[] _chunks;
@@ -34,6 +41,8 @@ public partial class TerrainView : Node3D
     private ShaderMaterial _slickMaterial = null!;
     private ArrayMesh _chunkMesh = null!;
     private ImageTexture _colourTexture = null!;
+    private ImageTexture _mixTexture = null!;
+    private ImageTexture _normalTexture = null!;
     private ImageTexture _soilTexture = null!;
     private ImageTexture _detailTexture = null!;
     private ImageTexture _maskTexture = null!;
@@ -43,12 +52,21 @@ public partial class TerrainView : Node3D
     private int _visibleChunks;
     private bool _maskDirty;
 
-    public TerrainView(DeformableGround ground, Func<double, double, Color> colourAt)
+    // Podklady materiálov sa načítajú tu, nie v _Ready, aby chyba prišla do Main a Main ju ohlási po slovensky.
+    public TerrainView(DeformableGround ground, Func<double, double, Color> colourAt, Func<double, double, GroundMix> mixAt)
     {
         ArgumentNullException.ThrowIfNull(ground);
         ArgumentNullException.ThrowIfNull(colourAt);
+        ArgumentNullException.ThrowIfNull(mixAt);
         _ground = ground;
         _colourAt = colourAt;
+        _mixAt = mixAt;
+        for (int i = 0; i < SurfaceNames.Length; i++)
+        {
+            _albedoHeight[i] = LoadSurface(SurfaceNames[i], "albedo_height.webp");
+            _normalRough[i] = LoadSurface(SurfaceNames[i], "normal_rough.jpg");
+        }
+
         _chunkColumns = ground.ChunkColumns;
         _chunkRows = ground.ChunkRows;
         _chunks = new FineChunk?[_chunkColumns * _chunkRows];
@@ -56,6 +74,9 @@ public partial class TerrainView : Node3D
         _mask = new byte[_chunks.Length];
         _copyBytes = new byte[_copy.Length * sizeof(float)];
     }
+
+    // Jemný blok (cx, cz) sa prekreslil alebo odstránil; počúva ho tráva, ktorá sa v ňom musí narovnať alebo doplniť.
+    public event Action<int, int>? ChunkRedrawn;
 
     // Počet jemných blokov, ktoré sa teraz kreslia.
     public int VisibleChunks => _visibleChunks;
@@ -114,8 +135,11 @@ public partial class TerrainView : Node3D
         {
             int index = _pending.Dequeue();
             _pendingFlag[index] = false;
-            UpdateChunk(index % _chunkColumns, index / _chunkColumns);
+            int cx = index % _chunkColumns;
+            int cz = index / _chunkColumns;
+            UpdateChunk(cx, cz);
             RedrawnChunks++;
+            ChunkRedrawn?.Invoke(cx, cz);
         }
 
         if (_maskDirty)
@@ -233,32 +257,69 @@ public partial class TerrainView : Node3D
     private void ApplyCommonParameters(ShaderMaterial material)
     {
         material.SetShaderParameter("colour_map", _colourTexture);
+        material.SetShaderParameter("mix_map", _mixTexture);
+        material.SetShaderParameter("base_normal_map", _normalTexture);
         material.SetShaderParameter("soil_map", _soilTexture);
+        for (int i = 0; i < SurfaceNames.Length; i++)
+        {
+            material.SetShaderParameter(SurfaceNames[i] + "_ah", _albedoHeight[i]);
+            material.SetShaderParameter(SurfaceNames[i] + "_nr", _normalRough[i]);
+        }
+
         material.SetShaderParameter("detail_map", _detailTexture);
         material.SetShaderParameter("map_origin", new Vector2((float)TestTrack.GridOrigin, (float)TestTrack.GridOrigin));
         material.SetShaderParameter("map_size", (float)TestTrack.GridSize);
     }
 
-    // Farba a vlhkosť s mäkkosťou: jeden pixel na vrchol mriežky.
+    private static Texture2D LoadSurface(string name, string kind)
+    {
+        string path = $"res://assets/ground/{name}_{kind}";
+        return GD.Load<Texture2D>(path)
+            ?? throw new InvalidOperationException($"Podklad {path} sa nedá načítať; spusti hru cez spusti.sh, ktorý podklady naimportuje.");
+    }
+
+    // Farba, zmes povrchov a vlhkosť s mäkkosťou: jeden pixel na vrchol mriežky.
     private void BuildMaps()
     {
         int size = TestTrack.GridSize;
         var colours = new byte[size * size * 3];
+        var mixes = new byte[size * size * 4];
+        var normals = new byte[size * size * 4];
         for (int row = 0; row < size; row++)
         {
             for (int column = 0; column < size; column++)
             {
-                var colour = _colourAt(TestTrack.GridOrigin + column, TestTrack.GridOrigin + row);
+                double x = TestTrack.GridOrigin + column;
+                double z = TestTrack.GridOrigin + row;
+                var colour = _colourAt(x, z);
                 int k = (row * size + column) * 3;
                 colours[k] = ToByte(colour.R);
                 colours[k + 1] = ToByte(colour.G);
                 colours[k + 2] = ToByte(colour.B);
+
+                var mix = _mixAt(x, z);
+                int m = (row * size + column) * 4;
+                mixes[m] = ToByte((float)mix.Grass);
+                mixes[m + 1] = ToByte((float)mix.Litter);
+                mixes[m + 2] = ToByte((float)mix.Road);
+                mixes[m + 3] = ToByte((float)mix.Mud);
+
+                // Normála pôvodnej siete ako dve polovičné čísla (x, z); y sa v shaderi dopočíta.
+                var normal = GodotConvert.ToGodot(_ground.Sample(x, z).Normal);
+                BinaryPrimitives.WriteUInt16LittleEndian(normals.AsSpan(m), BitConverter.HalfToUInt16Bits((Half)normal.X));
+                BinaryPrimitives.WriteUInt16LittleEndian(normals.AsSpan(m + 2), BitConverter.HalfToUInt16Bits((Half)normal.Z));
             }
         }
 
         var colourImage = Image.CreateFromData(size, size, false, Image.Format.Rgb8, colours);
         colourImage.GenerateMipmaps();
         _colourTexture = ImageTexture.CreateFromImage(colourImage);
+
+        var mixImage = Image.CreateFromData(size, size, false, Image.Format.Rgba8, mixes);
+        mixImage.GenerateMipmaps();
+        _mixTexture = ImageTexture.CreateFromImage(mixImage);
+
+        _normalTexture = ImageTexture.CreateFromImage(Image.CreateFromData(size, size, false, Image.Format.Rgh, normals));
 
         _soilBytes = new byte[size * size * 2];
         FillSoilBytes();
@@ -291,34 +352,12 @@ public partial class TerrainView : Node3D
 
     private static byte ToByte(float value) => (byte)Math.Round(Math.Clamp(value, 0, 1) * 255);
 
-    // Šum 512 × 512 sa opakuje: sklon (po x a po z) a výška, ako ich číta ground_common.gdshaderinc.
+    // Šum 512 × 512 sa opakuje; ground_common.gdshaderinc ho číta ako hrubú premenlivosť farby a váhy druhej mierky materiálov.
     private static ImageTexture BuildDetailTexture()
     {
         var noise = new FastNoiseLite { Frequency = 0.03f, Seed = 11 };
-        var source = noise.GetSeamlessImage(DetailSize, DetailSize);
-        source.Convert(Image.Format.L8);
-        var height = source.GetData();
-        var data = new byte[DetailSize * DetailSize * 4];
-        for (int y = 0; y < DetailSize; y++)
-        {
-            int up = (y + DetailSize - 1) % DetailSize * DetailSize;
-            int down = (y + 1) % DetailSize * DetailSize;
-            int row = y * DetailSize;
-            for (int x = 0; x < DetailSize; x++)
-            {
-                int left = (x + DetailSize - 1) % DetailSize;
-                int right = (x + 1) % DetailSize;
-                float slopeX = (height[row + right] - height[row + left]) / 255f * DetailGain;
-                float slopeZ = (height[down + x] - height[up + x]) / 255f * DetailGain;
-                int k = (row + x) * 4;
-                data[k] = ToByte(0.5f + 0.5f * slopeX);
-                data[k + 1] = ToByte(0.5f + 0.5f * slopeZ);
-                data[k + 2] = height[row + x];
-                data[k + 3] = 255;
-            }
-        }
-
-        var image = Image.CreateFromData(DetailSize, DetailSize, false, Image.Format.Rgba8, data);
+        var image = noise.GetSeamlessImage(DetailSize, DetailSize);
+        image.Convert(Image.Format.L8);
         image.GenerateMipmaps();
         return ImageTexture.CreateFromImage(image);
     }

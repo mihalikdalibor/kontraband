@@ -206,6 +206,16 @@ public partial class TuningPanel : PanelContainer
             "keyboard" => "klávesnica",
             "camera" => "kamera",
             "audio" => "zvuk",
+            "sun" => "slnko",
+            "sky" => "obloha",
+            "ambient" => "okolité svetlo",
+            "fog" => "hmla",
+            "exposure" => "expozícia",
+            "colour" => "farby",
+            "ssao" => "tmavé kúty",
+            "grass" => "tráva",
+            "headlight" => "svetlomety",
+            "dirt" => "špina na aute",
             _ => prefix,
         };
     }

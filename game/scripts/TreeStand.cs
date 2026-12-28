@@ -5,8 +5,11 @@ using Kontraband.Physics;
 
 namespace Kontraband.Game;
 
-// Stromy v lese. Kmene, ihličnanové kužele a listnáčové koruny sú tri MultiMesh; každý strom má vlastné teleso na kolíziu.
-// Zvalený strom nie je v MultiMesh, je to samostatný uzol, ktorý padá za 1.2 s.
+// Stromy v lese: modely druhov z game/assets/trees (buk, hrab, smrek, jedľa, holý a suchý strom). Stromy sa zoskupia do buniek
+// 16 × 16 m a v každej je pre druh MultiMesh s podrobnou sieťou (do 38 m od kamery) a MultiMesh s jednoduchšou sieťou (38 až 130 m).
+// Tieň do 60 m vrhá jednoduchá sieť v samostatnom uzle s plným materiálom, kreslené uzly tieň nevrhajú.
+// Každý strom má vlastné teleso na kolíziu. Zvalený strom nie je v MultiMesh, je to samostatný uzol, ktorý padá za 1.2 s.
+// V --headless sa siete nevytvárajú, iba kolízie.
 public partial class TreeStand : Node3D
 {
     // Výber sa berie od zeme do 2.5 m; os kmeňa pre navijak je vo výške 0.5 m.
@@ -18,43 +21,34 @@ public partial class TreeStand : Node3D
     private const double PickMargin = 10;
     private const double FallSeconds = 1.2;
 
-    // Ihličnan: kužele začínajú 2.8 m nad zemou (metre), polomer 0.11 H (H je výška stromu), kmeň končí vnútri koruny (0.8 H).
-    // Listnáč: holý kmeň do 0.62 H, riedka koruna okolo 0.72 H, polomer 0.2 H vodorovne a 0.16 H zvisle.
-    private const double ConiferCrownBase = 2.8;
-    private const double ConiferCrownRadius = 0.11;
-    private const double ConiferTrunkTop = 0.8;
-    private const double BroadleafTrunkTop = 0.62;
-    private const double BroadleafCrownCentre = 0.72;
-    private const double BroadleafCrownRadius = 0.2;
-    private const double BroadleafCrownHeight = 0.16;
-
-    private const int TrunkSides = 7;
-    private const int ConeSides = 7;
+    private const double CellSize = 16;
+    // Dosah podrobnej a jednoduchej siete (m od kamery) a hysteréza prechodu medzi nimi.
+    private const float NearRange = 38;
+    private const float FarRange = 130;
+    // Do akej vzdialenosti od kamery stromy vrhajú tieň (m).
+    private const float ShadowRange = 60;
+    private const float RangeMargin = 2;
+    // Rezerva obalu skupiny na vietor (m).
+    private const float WindMargin = 0.5f;
     // Vrstva 2 je stromy: auto na ne naráža, lúč kamery ich ignoruje.
     private const uint TreeLayer = 2;
-
-    private const int PartCount = 3;
-    private const int TrunkPart = 0;
-    private const int ConiferPart = 1;
-    private const int BroadleafPart = 2;
 
     // Nulová mierka skryje inštanciu, lebo MultiMesh jednu inštanciu inak skryť nevie.
     private static readonly Transform3D Hidden = new(Basis.FromScale(Vector3.Zero), Vector3.Zero);
 
     private readonly IReadOnlyList<TreeSpot> _spots;
     private readonly double[] _baseHeights;
-    private readonly bool[] _broadleaf;
+    private readonly TreeSpecies[] _species;
+    // Báza stromu (mierka, natočenie, náklon) a poloha jeho päty vo svete.
+    private readonly Basis[] _bases;
+    private readonly Vector3[] _roots;
     private readonly CollisionShape3D[] _shapes;
-    private readonly MultiMesh[] _parts = new MultiMesh[PartCount];
-    // Pôvodné transformácie inštancií, aby ich RestoreAll mohol vrátiť.
-    private readonly Transform3D[][] _rest = new Transform3D[PartCount][];
+    // Kde je strom v MultiMesh; bez grafiky prázdne.
+    private readonly Slot[] _slots;
+    private readonly TreeModels? _models;
+    // Spoločný plný materiál tieňových uzlov: bez alfa výrezu, dvojstranný.
+    private readonly Material? _shadowMaterial;
     private readonly Dictionary<int, FallenTree> _fallen = new();
-    private readonly Mesh _trunkMesh;
-    private readonly Mesh _coniferMesh;
-    private readonly Mesh _broadleafMesh;
-    private readonly Material _trunkMaterial;
-    private readonly Material _coniferMaterial;
-    private readonly Material _broadleafMaterial;
 
     public TreeStand(IReadOnlyList<TreeSpot> spots, DeformableGround ground)
     {
@@ -63,28 +57,16 @@ public partial class TreeStand : Node3D
         _spots = spots;
         int count = spots.Count;
         _baseHeights = new double[count];
-        _broadleaf = new bool[count];
+        _species = new TreeSpecies[count];
+        _bases = new Basis[count];
+        _roots = new Vector3[count];
         _shapes = new CollisionShape3D[count];
-
-        _trunkMesh = new CylinderMesh { TopRadius = 1, BottomRadius = 1, Height = 1, RadialSegments = TrunkSides };
-        _coniferMesh = BuildConiferMesh();
-        _broadleafMesh = new SphereMesh { Radius = 1, Height = 2, RadialSegments = 6, Rings = 4 };
-        _trunkMaterial = new StandardMaterial3D { AlbedoColor = new Color(0.24f, 0.20f, 0.17f), Roughness = 0.95f };
-        _coniferMaterial = new StandardMaterial3D { AlbedoColor = new Color(0.10f, 0.24f, 0.13f), Roughness = 0.95f };
-        _broadleafMaterial = new StandardMaterial3D { AlbedoColor = new Color(0.20f, 0.24f, 0.12f), Roughness = 0.95f };
-
-        Mesh[] meshes = [_trunkMesh, _coniferMesh, _broadleafMesh];
-        Material[] materials = [_trunkMaterial, _coniferMaterial, _broadleafMaterial];
-        for (int part = 0; part < PartCount; part++)
+        _slots = new Slot[count];
+        // Siete a materiály sa načítajú tu, nie v _Ready, aby chyba prišla do Main a Main ju ohlási po slovensky.
+        _models = DisplayServer.GetName() != "headless" ? new TreeModels() : null;
+        if (_models != null)
         {
-            _rest[part] = new Transform3D[count];
-            _parts[part] = new MultiMesh
-            {
-                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-                Mesh = meshes[part],
-                InstanceCount = count,
-            };
-            AddChild(new MultiMeshInstance3D { Multimesh = _parts[part], MaterialOverride = materials[part] });
+            _shadowMaterial = new StandardMaterial3D { CullMode = BaseMaterial3D.CullModeEnum.Disabled, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded };
         }
 
         for (int i = 0; i < count; i++)
@@ -92,14 +74,16 @@ public partial class TreeStand : Node3D
             var spot = spots[i];
             double baseHeight = ground.BaseHeight(spot.X, spot.Z);
             _baseHeights[i] = baseHeight;
-            bool broadleaf = IsBroadleaf(i);
-            _broadleaf[i] = broadleaf;
-            var shape = ShapeOf(spot, broadleaf);
-            var root = new Vector3((float)spot.X, (float)baseHeight, (float)spot.Z);
-            SetRest(i, TrunkPart, Shift(shape.Trunk, root));
-            SetRest(i, broadleaf ? BroadleafPart : ConiferPart, Shift(shape.Crown, root));
-            SetRest(i, broadleaf ? ConiferPart : BroadleafPart, Hidden);
+            var species = TreeSpecies.Pick(i, spot);
+            _species[i] = species;
+            _bases[i] = species.BasisFor(i, spot.Height);
+            _roots[i] = new Vector3((float)spot.X, (float)baseHeight, (float)spot.Z);
             _shapes[i] = AddBody(spot, baseHeight);
+        }
+
+        if (_models != null)
+        {
+            BuildVisuals(_models);
         }
     }
 
@@ -201,8 +185,9 @@ public partial class TreeStand : Node3D
         return best;
     }
 
-    // Strom padne v smere direction (vodorovný vektor) za 1.2 s. Kolízia sa vypne, jeho inštancie v MultiMesh dostanú
-    // nulovú mierku a kmeň s korunou sa stavia ako samostatný uzol, ktorý sa otáča okolo päty.
+    // Strom padne v smere direction (vodorovný vektor) za 1.2 s. Kolízia sa vypne, jeho inštancie v MultiMesh (v podrobnej aj
+    // jednoduchej sieti) dostanú nulovú mierku a strom sa postaví ako samostatný uzol z podrobnej siete s tými istými materiálmi
+    // a natočením, ktorý sa otáča okolo päty.
     public void Fell(int index, Vector3 direction)
     {
         CheckIndex(index);
@@ -217,26 +202,15 @@ public partial class TreeStand : Node3D
             return;
         }
 
-        var spot = _spots[index];
-        bool broadleaf = _broadleaf[index];
-        var shape = ShapeOf(spot, broadleaf);
-        var root = new Vector3((float)spot.X, (float)_baseHeights[index], (float)spot.Z);
-
+        var root = _roots[index];
         var pivot = new Node3D { Transform = new Transform3D(Basis.Identity, root) };
-        pivot.AddChild(new MeshInstance3D { Mesh = _trunkMesh, MaterialOverride = _trunkMaterial, Transform = shape.Trunk });
-        pivot.AddChild(new MeshInstance3D
+        if (_models != null)
         {
-            Mesh = broadleaf ? _broadleafMesh : _coniferMesh,
-            MaterialOverride = broadleaf ? _broadleafMaterial : _coniferMaterial,
-            Transform = shape.Crown,
-        });
-        AddChild(pivot);
-
-        for (int part = 0; part < PartCount; part++)
-        {
-            _parts[part].SetInstanceTransform(index, Hidden);
+            pivot.AddChild(new MeshInstance3D { Mesh = _models.Lod0(_species[index]), Transform = new Transform3D(_bases[index], Vector3.Zero) });
         }
 
+        AddChild(pivot);
+        SetSlot(index, Hidden);
         _shapes[index].Disabled = true;
         _fallen[index] = new FallenTree(pivot, Vector3.Up.Cross(horizontal.Normalized()), root);
     }
@@ -247,11 +221,7 @@ public partial class TreeStand : Node3D
         foreach (var (index, fallen) in _fallen)
         {
             fallen.Pivot.QueueFree();
-            for (int part = 0; part < PartCount; part++)
-            {
-                _parts[part].SetInstanceTransform(index, _rest[part][index]);
-            }
-
+            SetSlot(index, _slots[index].Rest);
             _shapes[index].Disabled = false;
         }
 
@@ -274,10 +244,131 @@ public partial class TreeStand : Node3D
         }
     }
 
-    private void SetRest(int index, int part, Transform3D transform)
+    // Nastaví transformáciu stromu v oboch sieťach jeho skupiny.
+    private void SetSlot(int index, Transform3D transform)
     {
-        _rest[part][index] = transform;
-        _parts[part].SetInstanceTransform(index, transform);
+        var slot = _slots[index];
+        slot.Near?.SetInstanceTransform(slot.Index, transform);
+        slot.Far?.SetInstanceTransform(slot.Index, transform);
+    }
+
+    // Stromy sa zoskupia po bunkách a druhoch; každá skupina má MultiMesh pre podrobnú a pre jednoduchú sieť.
+    private void BuildVisuals(TreeModels models)
+    {
+        var groups = new Dictionary<(int Cx, int Cz, TreeSpecies Species), List<int>>();
+        for (int i = 0; i < _spots.Count; i++)
+        {
+            var key = ((int)Math.Floor(_spots[i].X / CellSize), (int)Math.Floor(_spots[i].Z / CellSize), _species[i]);
+            if (!groups.TryGetValue(key, out var list))
+            {
+                list = new List<int>();
+                groups[key] = list;
+            }
+
+            list.Add(i);
+        }
+
+        foreach (var (key, list) in groups)
+        {
+            AddGroup(models, key.Species, list);
+        }
+    }
+
+    private void AddGroup(TreeModels models, TreeSpecies species, List<int> trees)
+    {
+        var nearMesh = models.Lod0(species);
+        var farMesh = models.Lod1(species);
+        var box = farMesh == null ? nearMesh.GetAabb() : nearMesh.GetAabb().Merge(farMesh.GetAabb());
+        // Uzol stojí v strede svojich stromov, aby dosah kreslenia sedel s ich polohou.
+        var centre = Vector3.Zero;
+        foreach (int tree in trees)
+        {
+            centre += _roots[tree];
+        }
+
+        centre /= trees.Count;
+        var buffer = new float[trees.Count * 12];
+        Aabb bounds = default;
+        bool first = true;
+        var rests = new Transform3D[trees.Count];
+        for (int k = 0; k < trees.Count; k++)
+        {
+            var rest = new Transform3D(_bases[trees[k]], _roots[trees[k]] - centre);
+            rests[k] = rest;
+            WriteTransform(buffer, k, rest);
+            for (int corner = 0; corner < 8; corner++)
+            {
+                var point = rest * box.GetEndpoint(corner);
+                bounds = first ? new Aabb(point, Vector3.Zero) : bounds.Expand(point);
+                first = false;
+            }
+        }
+
+        bounds = bounds.Grow(WindMargin);
+        // Podrobná sieť kreslí do NearRange, jednoduchá od NearRange do FarRange, obe bez tieňov. Tieň vrhá samostatný uzol do
+        // ShadowRange: jednoduchá sieť s plným (nie alfa) materiálom, takže sa v mape tieňov nečíta žiadna textúra listov.
+        var near = NewMultiMesh(nearMesh, trees.Count, buffer);
+        AddNode(near, centre, bounds, 0, NearRange, GeometryInstance3D.ShadowCastingSetting.Off);
+        MultiMesh? far = null;
+        if (farMesh != null)
+        {
+            far = NewMultiMesh(farMesh, trees.Count, buffer);
+            AddNode(far, centre, bounds, NearRange, FarRange, GeometryInstance3D.ShadowCastingSetting.Off);
+        }
+
+        AddNode(far ?? near, centre, bounds, 0, ShadowRange, GeometryInstance3D.ShadowCastingSetting.ShadowsOnly, _shadowMaterial);
+
+        for (int k = 0; k < trees.Count; k++)
+        {
+            _slots[trees[k]] = new Slot(near, far, k, rests[k]);
+        }
+    }
+
+    private static MultiMesh NewMultiMesh(Mesh mesh, int count, float[] buffer) => new()
+    {
+        TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+        Mesh = mesh,
+        InstanceCount = count,
+        Buffer = buffer,
+    };
+
+    // Jeden uzol so zadanou MultiMesh v rozsahu vzdialeností od kamery; begin 0 znamená bez dolnej hranice. Prechod medzi
+    // sieťami je skok s hysterézou, nie prelínanie. Ten istý MultiMesh má viac uzlov (kreslenie a tieň), takže Fell a RestoreAll
+    // ho menia naraz vo všetkých.
+    private void AddNode(MultiMesh multimesh, Vector3 centre, Aabb bounds, float begin, float end, GeometryInstance3D.ShadowCastingSetting shadow,
+        Material? material = null)
+    {
+        AddChild(new MultiMeshInstance3D
+        {
+            Multimesh = multimesh,
+            Position = centre,
+            CustomAabb = bounds,
+            CastShadow = shadow,
+            MaterialOverride = material,
+            VisibilityRangeBegin = begin,
+            VisibilityRangeBeginMargin = begin > 0 ? RangeMargin : 0,
+            VisibilityRangeEnd = end,
+            VisibilityRangeEndMargin = RangeMargin,
+        });
+    }
+
+    private static void WriteTransform(float[] buffer, int index, Transform3D transform)
+    {
+        var basis = transform.Basis;
+        var origin = transform.Origin;
+        int o = index * 12;
+        buffer[o] = basis.Row0.X;
+        buffer[o + 1] = basis.Row0.Y;
+        buffer[o + 2] = basis.Row0.Z;
+        buffer[o + 3] = origin.X;
+        buffer[o + 4] = basis.Row1.X;
+        buffer[o + 5] = basis.Row1.Y;
+        buffer[o + 6] = basis.Row1.Z;
+        buffer[o + 7] = origin.Y;
+        buffer[o + 8] = basis.Row2.X;
+        buffer[o + 9] = basis.Row2.Y;
+        buffer[o + 10] = basis.Row2.Z;
+        buffer[o + 11] = origin.Z;
     }
 
     private CollisionShape3D AddBody(TreeSpot spot, double baseHeight)
@@ -305,81 +396,6 @@ public partial class TreeStand : Node3D
         }
     }
 
-    // Tretina stromov je holý listnáč. Výber je pevný podľa poradia, takže sa rozdelí rovnomerne a dá zopakovať.
-    private static bool IsBroadleaf(int index)
-    {
-        unchecked
-        {
-            uint hash = (uint)index * 2654435761u;
-            return (hash >> 16) % 3 == 0;
-        }
-    }
-
-    // Miestne transformácie kmeňa a koruny: päta je v počiatku, os Y ide nahor.
-    private static TreeShape ShapeOf(TreeSpot spot, bool broadleaf)
-    {
-        double height = spot.Height;
-        double trunkTop = (broadleaf ? BroadleafTrunkTop : ConiferTrunkTop) * height;
-        var trunk = new Transform3D(
-            Basis.FromScale(new Vector3((float)spot.Radius, (float)trunkTop, (float)spot.Radius)),
-            new Vector3(0, (float)(trunkTop / 2), 0));
-        if (broadleaf)
-        {
-            double radius = BroadleafCrownRadius * height;
-            var crown = new Transform3D(
-                Basis.FromScale(new Vector3((float)radius, (float)(BroadleafCrownHeight * height), (float)radius)),
-                new Vector3(0, (float)(BroadleafCrownCentre * height), 0));
-            return new TreeShape(trunk, crown);
-        }
-
-        double coneRadius = ConiferCrownRadius * height;
-        var cones = new Transform3D(
-            Basis.FromScale(new Vector3((float)coneRadius, (float)(height - ConiferCrownBase), (float)coneRadius)),
-            new Vector3(0, (float)ConiferCrownBase, 0));
-        return new TreeShape(trunk, cones);
-    }
-
-    private static Transform3D Shift(Transform3D local, Vector3 root) => new(local.Basis, local.Origin + root);
-
-    // Dva kužele nad sebou v jednotkovej mierke: spodný od podstavy s polomerom 1 do výšky 0.75, horný od 0.3 do 1.0 s polomerom 0.6.
-    private static ArrayMesh BuildConiferMesh()
-    {
-        var tool = new SurfaceTool();
-        tool.Begin(Mesh.PrimitiveType.Triangles);
-        AddCone(tool, 0, 0.75, 1);
-        AddCone(tool, 0.3, 1.0, 0.6);
-        return tool.Commit();
-    }
-
-    private static void AddCone(SurfaceTool tool, double baseY, double apexY, double baseRadius)
-    {
-        double height = apexY - baseY;
-        var apex = new Vector3(0, (float)apexY, 0);
-        var centre = new Vector3(0, (float)baseY, 0);
-        for (int k = 0; k < ConeSides; k++)
-        {
-            // Plášť je rovný: normála je kolmá na sklon v strede steny.
-            double middle = 2 * Math.PI * (k + 0.5) / ConeSides;
-            tool.SetNormal(new Vector3((float)(height * Math.Cos(middle)), (float)baseRadius, (float)(height * Math.Sin(middle))).Normalized());
-            // Godot má prednú stranu v smere hodinových ručičiek, takže vrcholy idú tak, aby vonkajšia strana bola predná.
-            var a = RingPoint(k, baseY, baseRadius);
-            var b = RingPoint(k + 1, baseY, baseRadius);
-            tool.AddVertex(a);
-            tool.AddVertex(b);
-            tool.AddVertex(apex);
-            tool.SetNormal(Vector3.Down);
-            tool.AddVertex(centre);
-            tool.AddVertex(b);
-            tool.AddVertex(a);
-        }
-    }
-
-    private static Vector3 RingPoint(int k, double y, double radius)
-    {
-        double angle = 2 * Math.PI * k / ConeSides;
-        return new Vector3((float)(radius * Math.Cos(angle)), (float)y, (float)(radius * Math.Sin(angle)));
-    }
-
     private static double DistanceToSegment(Vector2 point, Vector2 a, Vector2 b)
     {
         var ab = b - a;
@@ -388,7 +404,8 @@ public partial class TreeStand : Node3D
         return (point - (a + ab * t)).Length();
     }
 
-    private readonly record struct TreeShape(Transform3D Trunk, Transform3D Crown);
+    // Miesto stromu v MultiMesh podrobnej (Near) a jednoduchej (Far) siete: poradie a pôvodná transformácia voči uzlu skupiny.
+    private readonly record struct Slot(MultiMesh? Near, MultiMesh? Far, int Index, Transform3D Rest);
 
     private sealed record FallenTree(Node3D Pivot, Vector3 Axis, Vector3 Root)
     {

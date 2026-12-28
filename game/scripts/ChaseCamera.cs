@@ -16,7 +16,7 @@ public partial class ChaseCamera : Camera3D
         Front,
     }
 
-    // Kapota: pevne na (0, 0.75, −0.35) od ťažiska.
+    // Kapota: pevne na (0, 0.75, −0.35) od ťažiska; s modelom auta ju určuje model (CarVisual.HoodCamera).
     private static readonly Vector3 HoodOffset = new(0, 0.75f, -0.35f);
     // Bod, na ktorý kamera mieri, nad ťažiskom (m).
     private const float LookHeight = 0.6f;
@@ -93,7 +93,8 @@ public partial class ChaseCamera : Camera3D
         var car = _car.VisualTransform;
         if (_mode == ViewMode.Hood)
         {
-            GlobalTransform = car * new Transform3D(Basis.Identity, HoodOffset);
+            var visual = GetTree().GetFirstNodeInGroup(CarVisual.Group) as CarVisual;
+            GlobalTransform = car * (visual?.HoodCamera ?? new Transform3D(Basis.Identity, HoodOffset));
         }
         else
         {

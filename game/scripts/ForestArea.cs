@@ -11,6 +11,9 @@ public readonly record struct TreeSpot(double X, double Z, double Radius, double
 // Blatový úsek na lesnej ceste: stred v z, dĺžka pozdĺž cesty, vlhkosť a hĺbka jamy v metroch.
 public readonly record struct MudHole(double Z, double Length, double Moisture, double Depth);
 
+// Zmes povrchov na jednom mieste: váhy trávy, lístia, cesty a blata; zvyšok do 1 je pevný povrch (asfalt, betón).
+public readonly record struct GroundMix(double Grass, double Litter, double Road, double Mud);
+
 // Lesná oblasť na západ od skúšobnej dráhy: kopcovitý terén, kľukatá lesná cesta s blatom, mokrá lúka vo svahu a stromy.
 public static class ForestArea
 {
@@ -18,10 +21,16 @@ public static class ForestArea
     private const double EastEdge = -93;
     private const double NorthSouthEdge = 196;
 
-    private const double RoadHalfWidth = 1.9;
+    internal const double RoadHalfWidth = 1.9;
     private const double MeadowEdgeU = -4;
     private const double MeadowZMin = -62;
     private const double MeadowZMax = 32;
+
+    // Hustota trávy (0 až 1): lesná pôda, jej škvrny, pás pri ceste a hrebeň medzi koľajami.
+    private const double ForestFloorGrass = 0.12;
+    private const double ForestFloorPatchGrass = 0.5;
+    private const double VergeGrass = 0.8;
+    private const double RoadCentreGrass = 0.35;
 
     // Koľaj v blatovom úseku je najviac 1.4-násobne hlbšia než mimo neho.
     private const double RutDepthInHole = 1.4;
@@ -131,6 +140,73 @@ public static class ForestArea
             (float)Lerp(b, 0.12, 0.95 * mud));
     }
 
+    // Zmes povrchov s rovnakými hranicami ako ColourAt: lúka je tráva, inak lístie, pri ceste cesta (|u| 1.6 až 2.5 m),
+    // pás 1.9 až 4.2 m od osi je z 60 % tráva, blatové úseky sú blato (ostatné sa o jeho váhu zoslabia).
+    // Hranice sa rozvlnia šumom o ±0.4 m, aby okraj cesty a lúky nebol čiara; posledných 5 m pri okraji oblasti prejde na trávu skúšobnej dráhy.
+    public static GroundMix MixAt(double x, double z)
+    {
+        double u = x - RoadCentre(z);
+        double au = Math.Abs(u + 0.4 * Noise(x, z, 2.5));
+        double floor = Smoothstep(1.6, 2.5, au);
+        double verge = 0.6 * Smoothstep(1.9, 2.5, au) * (1 - Smoothstep(3.0, 4.2, au));
+        // Na cestu sa občas dostane list.
+        double scatter = 0.25 * Math.Max(Noise(x + 7, z + 3, 2), 0);
+        double road = (1 - floor) * (1 - verge);
+        double litter = floor * (1 - verge) + road * scatter;
+        road -= road * scatter;
+        double grass = verge;
+
+        double meadow = MeadowWeight(u, x, z);
+        grass = Lerp(grass, 1, meadow);
+        litter = Lerp(litter, 0, meadow);
+        road = Lerp(road, 0, meadow);
+
+        // Blato: váha jamy sa posúva s rovnakým šumom, takže okraj úseku nie je rovný ani na koncoch.
+        double mud = 0;
+        double shiftX = 0.4 * Noise(x - 13, z + 5, 2.5);
+        double shiftZ = 0.4 * Noise(x + 19, z - 29, 3);
+        foreach (var hole in MudHoles)
+        {
+            mud = Math.Max(mud, HoleWeight(hole, x + shiftX, z + shiftZ));
+        }
+
+        double rest = 1 - mud;
+        double edge = (1 - Smoothstep(-98, -93, x)) * (1 - Smoothstep(191, 196, Math.Abs(z)));
+        return new GroundMix(
+            Lerp(1, grass * rest, edge),
+            litter * rest * edge,
+            road * rest * edge,
+            mud * edge);
+    }
+
+    // Váha lúky 0 až 1 s rozvlneným okrajom, rovnaká ako v MixAt; podrast podľa nej rozlišuje les a lúku.
+    public static double MeadowAt(double x, double z) => MeadowWeight(x - RoadCentre(z), x, z);
+
+    // Hustota trávy 0 až 1: lúka 1, pás pri ceste 0.8, lesná pôda riedka so škvrnami (šum 7 m), stred cesty medzi koľajami málo,
+    // koľaje a ich okraje nič a blatové úseky bez trávy. Posledných 5 m pri okraji oblasti prejde na hustotu skúšobnej dráhy.
+    public static double GrassAt(double x, double z)
+    {
+        double u = x - RoadCentre(z);
+        double a = Math.Abs(u);
+        // Pás pri ceste sa rozvlní rovnako ako v MixAt; koľaje sú v pevnej vzdialenosti od osi, preto sa nevlnia.
+        double wobbled = Math.Abs(u + 0.4 * Noise(x, z, 2.5));
+        double patches = Smoothstep(0.35, 0.85, Noise(x + 5, z - 9, 7) * 0.5 + 0.5);
+        double floor = Lerp(ForestFloorGrass, ForestFloorPatchGrass, patches);
+        double verge = Smoothstep(1.2, 2.0, wobbled) * (1 - Smoothstep(3.0, 4.2, wobbled));
+        double outer = Lerp(floor, VergeGrass, verge);
+        double grass = RoadCentreGrass * (1 - Smoothstep(0.38, 0.46, a)) + outer * Smoothstep(0.96, 1.4, a);
+        grass = Lerp(grass, 1, MeadowWeight(u, x, z));
+        double mud = 0;
+        foreach (var hole in MudHoles)
+        {
+            mud = Math.Max(mud, HoleWeight(hole, x, z));
+        }
+
+        grass *= 1 - mud;
+        double edge = (1 - Smoothstep(-98, -93, x)) * (1 - Smoothstep(191, 196, Math.Abs(z)));
+        return Lerp(TestTrack.GrassDensity, grass, edge);
+    }
+
     // Dve koľaje v osi cesty (±0.70 m) a val pri vonkajšej hrane. Volá sa po stavbe zeme a po každom jej vynulovaní.
     public static void CarveRuts(DeformableGround ground)
     {
@@ -162,6 +238,15 @@ public static class ForestArea
     }
 
     private static bool IsMeadow(double u, double z) => u < MeadowEdgeU && z >= MeadowZMin && z <= MeadowZMax;
+
+    // Váha lúky: okraj sa rozvlní šumom o ±0.4 m, aby nebol čiara.
+    private static double MeadowWeight(double u, double x, double z)
+    {
+        double meadowU = u + 0.4 * Noise(x + 31, z - 17, 3);
+        return (1 - Smoothstep(MeadowEdgeU - 0.5, MeadowEdgeU + 0.5, meadowU))
+            * Smoothstep(MeadowZMin - 0.5, MeadowZMin + 0.5, z)
+            * (1 - Smoothstep(MeadowZMax - 0.5, MeadowZMax + 0.5, z));
+    }
 
     // Derivácia RoadCentre podľa z.
     private static double RoadSlope(double z) =>
