@@ -43,3 +43,10 @@ Written by `/implement` and `/fix`, one entry per run; details in `.claude/chang
 - **Source:** `.claude/plans/2026-12-28-0156-kvalita-grafiky.md` + `PLAN.md`, časť 2
 - **Detail:** `.claude/changes/C-006.md`
 - **Summary:** štyri úrovne grafiky na F3, hustejšia tráva, vietor s poryvmi, hmla v pásoch, rozmazané disky, farby podľa referencie; fyzika auta bez zmeny
+
+## C-007 — Časť 3: podvozok a jazda mimo trate
+- **Status:** unreviewed
+- **Date:** 2026-12-28 · **Type:** feature · **Grade:** L + hard
+- **Source:** `.claude/plans/2026-12-28-0208-podvozok-mimo-trate.md` + `PLAN.md`, časť 3
+- **Detail:** `.claude/changes/C-007.md`
+- **Summary:** mäkšie dorazy a menší predklon, kolesá prechádzajú cez kmene, pne a kamene, deväť mokradí mimo cesty s vyslobodením nižším tlakom a navijakom

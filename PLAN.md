@@ -8,7 +8,7 @@ Pri spore platí poradie zo zadania: čitateľný boj s terénom, uveriteľná f
 |---|---|---|---|
 | 1 | Etapa 5a: vzhľad lesa | svetlo, hmla, materiály zeme, tráva, stromy, auto, špina, svetlomety, lístie | hotová |
 | 2 | Kvalita grafiky a efekty | voľba grafiky (nízka až ultra), hustejšia príroda, efekty podľa tabuľky nižšie | hotová |
-| 3 | Podvozok a jazda mimo trate | kontrola pruženia, tlmičov, stabilizátora a prenosu váhy; zahrabanie kdekoľvek v lese a na lúke; kolesá prechádzajú cez kmene, pne a kamene | – |
+| 3 | Podvozok a jazda mimo trate | kontrola pruženia, tlmičov, stabilizátora a prenosu váhy; mokrade v lese, kde auto uviazne aj mimo cesty; kolesá prechádzajú cez kmene, pne a kamene | hotová |
 | 4 | Počasie (etapa 4) | dážď, sneženie, mráz a ľad, vietor; mokrá a zasnežená zem, priľnavosť, teplota, reakcia auta | – |
 | 5 | Kabína | pohľad vodiča, otáčajúci sa volant, prístroje, stierače, dážď a špina na skle | – |
 | 6 | Častice podľa fyziky | hmotnosť, odpor vzduchu, dopad; narážajú do auta a zeme, množstvo podľa odobratej zeme | – |

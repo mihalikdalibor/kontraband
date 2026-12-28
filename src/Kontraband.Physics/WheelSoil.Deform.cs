@@ -32,7 +32,8 @@ internal static partial class WheelSoil
 
     // Odtlačok kolesa do zeme na jednej polohe: stlačenie, rozbahnenie a hrabanie preklzom.
     // removed je objem vyhrabanej zeme, pushed objem vytlačenej do valov (m³); obe sa pripočítavajú.
-    public static void Imprint(DeformableGround ground, in SoilState soil, in WheelShape wheel, Vec3 hub, Vec3 forward, double lateralTilt, double speed, double climbSpeed, double slipSpeed, double dt, double pathStep, ref double removed, ref double pushed)
+    // Bunky, nad ktorými je vrch prekážky (obstacles), sa vynechajú: zem pod prekážkou koleso nevidí.
+    public static void Imprint(DeformableGround ground, in SoilState soil, in WheelShape wheel, Vec3 hub, Vec3 forward, double lateralTilt, double speed, double climbSpeed, double slipSpeed, double dt, double pathStep, ref double removed, ref double pushed, ObstacleField? obstacles = null)
     {
         var along = Horizontal(forward);
         var side = new Vec3(-along.Z, 0, along.X);
@@ -60,8 +61,9 @@ internal static partial class WheelSoil
                 double root = Math.Sqrt(wheel.Radius * wheel.Radius - s * s);
                 double centreY = hub.Y - wheel.Support + t * lateralTilt + wheel.Radius - root;
                 ref readonly var current = ref ground.Peek(i, j);
-                double delta = ground.BaseHeight(px, pz) + current.Dh - centreY;
-                if (delta <= 0)
+                double surface = ground.BaseHeight(px, pz) + current.Dh;
+                double delta = surface - centreY;
+                if (delta <= 0 || (obstacles is not null && obstacles.TopAt(px, pz, surface) > surface))
                 {
                     continue;
                 }
@@ -88,8 +90,8 @@ internal static partial class WheelSoil
     }
 
     // Nános objemu (m³) v kruhu s polomerom radius okolo bodu at; váha klesá od stredu, výška nánosu má strop.
-    // Pevné bunky a miesta mimo mriežky nános neprijmú, ich podiel sa rozdelí medzi ostatné.
-    public static void Deposit(DeformableGround ground, in SoilState soil, Vec3 at, double volume, double radius)
+    // Pevné bunky, miesta mimo mriežky a bunky pod prekážkou (obstacles) nános neprijmú, ich podiel sa rozdelí medzi ostatné.
+    public static void Deposit(DeformableGround ground, in SoilState soil, Vec3 at, double volume, double radius, ObstacleField? obstacles = null)
     {
         if (volume <= MinVolume)
         {
@@ -103,7 +105,7 @@ internal static partial class WheelSoil
         {
             for (int i = i0; i <= i0 + count; i++)
             {
-                total += DepositWeight(ground, i, j, at, radius);
+                total += DepositWeight(ground, i, j, at, radius, obstacles);
             }
         }
 
@@ -117,7 +119,7 @@ internal static partial class WheelSoil
         {
             for (int i = i0; i <= i0 + count; i++)
             {
-                double weight = DepositWeight(ground, i, j, at, radius);
+                double weight = DepositWeight(ground, i, j, at, radius, obstacles);
                 if (weight <= 0)
                 {
                     continue;
@@ -140,7 +142,8 @@ internal static partial class WheelSoil
     }
 
     // Príliš strmé steny sa zosypú: výškový rozdiel susedných buniek nad MaxSlope sa z časti vyrovná.
-    public static void Relax(DeformableGround ground, in SoilState soil, Vec3 at, double radius)
+    // Bunky pod vrchom prekážky (obstacles) a ich dvojice sa nemenia: zem pod prekážkou sa nehýbe.
+    public static void Relax(DeformableGround ground, in SoilState soil, Vec3 at, double radius, ObstacleField? obstacles = null)
     {
         var (i0, j0) = ground.CellOf(at.X - radius, at.Z - radius);
         int count = (int)(2 * radius / DeformableGround.FineCell) + 1;
@@ -149,7 +152,7 @@ internal static partial class WheelSoil
         {
             for (int i = i0; i <= i0 + count; i++)
             {
-                if (!ground.IsEditable(i, j))
+                if (!ground.IsEditable(i, j) || IsCovered(ground, obstacles, i, j))
                 {
                     continue;
                 }
@@ -159,7 +162,7 @@ internal static partial class WheelSoil
                 {
                     int i2 = i + (k == 0 ? 1 : 0);
                     int j2 = j + (k == 1 ? 1 : 0);
-                    if (!ground.IsEditable(i2, j2))
+                    if (!ground.IsEditable(i2, j2) || IsCovered(ground, obstacles, i2, j2))
                     {
                         continue;
                     }
@@ -180,10 +183,37 @@ internal static partial class WheelSoil
         }
     }
 
-    private static double DepositWeight(DeformableGround ground, int i, int j, Vec3 at, double radius)
+    // Nad bunkou je vrch prekážky vyššie než zem.
+    private static bool IsCovered(DeformableGround ground, ObstacleField? obstacles, int i, int j)
+    {
+        if (obstacles is null)
+        {
+            return false;
+        }
+
+        var (px, pz) = ground.PositionOf(i, j);
+        double surface = ground.BaseHeight(px, pz) + ground.Peek(i, j).Dh;
+        return obstacles.TopAt(px, pz, surface) > surface;
+    }
+
+    private static double DepositWeight(DeformableGround ground, int i, int j, Vec3 at, double radius, ObstacleField? obstacles)
     {
         var (px, pz) = ground.PositionOf(i, j);
         double r2 = ((px - at.X) * (px - at.X) + (pz - at.Z) * (pz - at.Z)) / (radius * radius);
-        return r2 >= 1 || !ground.IsEditable(i, j) ? 0 : 1 - r2;
+        if (r2 >= 1 || !ground.IsEditable(i, j))
+        {
+            return 0;
+        }
+
+        if (obstacles is not null)
+        {
+            double surface = ground.BaseHeight(px, pz) + ground.Peek(i, j).Dh;
+            if (obstacles.TopAt(px, pz, surface) > surface)
+            {
+                return 0;
+            }
+        }
+
+        return 1 - r2;
     }
 }

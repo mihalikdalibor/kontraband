@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
+using Godot;
 using Kontraband.Physics;
 
 namespace Kontraband.Game;
@@ -916,6 +918,1156 @@ public partial class SelfTest
         }
 
         return steepest;
+    }
+
+    // Prekážky v hre (časť 3): kolesá chodia po tvaroch z podrastu (jadro), karoséria sa o ne opiera v Jolte (dvojitá podpora).
+    // Semeno výberu vecí pre lúče, počet vecí a vzoriek na vec, limit rozdielu vrchu jadra a Joltu (m).
+    private const int ObstacleSeed = 20261228;
+    private const int RayItems = 10;
+    private const int RaySamples = 8;
+    private const double RayLimit = 0.02;
+    // Vrstva telies pevných vecí v Jolte (maska lúča), dosah prekážok od stredu kolesa (m) a najviac prekážok pri jednom bode.
+    private const uint ObstacleLayerMask = 2;
+    private const double ObstacleNearReach = 0.35;
+    private const int ObstacleNearMax = 8;
+    // Rovinka (asfalt, x v ±8 m): auto a veci na skúšky stoja na z = 150, prejazd začína na z = 168.
+    private const double ObstacleZ = 150;
+    private const double CrossStartZ = 168;
+    private const double CrossStumpZ = 140;
+    private const double CrossSeconds = 3.6;
+    // Prejazd pňa: rýchlosť 35 km/h, výška 20 cm, najmenší zdvih (m) alebo spomalenie (m/s).
+    private const double CrossSpeed = 35 * KilometresPerHour;
+    private const double CrossHeight = 0.20;
+    private const double CrossMinLift = 0.05;
+    private const double CrossMinSlowdown = 2 * KilometresPerHour;
+    // Prudká zmena rýchlosti: nad 3 m/s za 0,1 s je povolená iba pri náraze karosérie (rastie ContactTicks).
+    private const double AbruptChange = 3;
+    private const double AbruptWindow = 0.1;
+    // Medzera medzi spodkom auta a vrchom veci pri spustení auta na vec (m).
+    private const double CarOnObstacleGap = 0.01;
+    // Najviac fyziky na krok sveta s prekážkami (ms); v okne sa fyzika súti o procesor s vykresľovaním, tam platí limit 1 ms ako pri ostatných skúškach.
+    private const double ObstacleTimingLimit = 0.5;
+    private const double ObstacleTimingLimitWindow = 1.0;
+    // Nábeh v lese: auto ide 9.3 m/s na západ z 12 m východne od veci; pás 1.4 m + polomer okolia je voľný od stromov a pevných vecí.
+    private const double ApproachSpeed = 9.3;
+    private const double ApproachStart = 12;
+    private const double ApproachCorridor = 1.4;
+    private const double ApproachSlope = 0.15;
+    private const int ApproachPerKind = 2;
+    private const double ApproachSeconds = 3;
+    // Trenie na prekážke: nízke a vysoké trenie dreva, skúška trvá 2 s plného plynu v prvom prevode.
+    private const double FrictionLow = 0.05;
+    private const double FrictionHigh = 1.0;
+    private const double FrictionSeconds = 2;
+
+    // Výška ťažiska auta nad rovinou po ustálení a poloha ľavého predného kolesa voči ťažisku; merajú sa v ObstacleRest.
+    private double _restHeight;
+    private Vec3 _frontLeftWheel;
+    // Veci navyše pre skúšky: opis pre jadro a teleso v Jolte (ak ho vec má).
+    private readonly List<Undergrowth.SolidShape> _testSolids = new();
+    private readonly List<StaticBody3D> _testBodies = new();
+
+    private IEnumerator ObstaclesInGame()
+    {
+        var mark = TimingMark();
+        ObstacleShapesAgree();
+        yield return ObstacleTiltedShapes();
+        ObstacleOverlap();
+        yield return ObstaclesSurvive();
+        yield return ObstacleRest();
+        yield return WheelOnLowStump();
+        yield return CarOnObstacle("pni", TestStump(0, ObstacleZ, 0.20, 0.25));
+        yield return CarOnObstacle("kameni", TestStone(0, ObstacleZ, 0.25, 0.30));
+        yield return CrossStump();
+        yield return ObstacleFriction();
+        yield return ForestApproach();
+        ClearTestSolids();
+        _command = default;
+        double mean = _timingSamples > mark.Count ? (_timingSum - mark.Sum) / (_timingSamples - mark.Count) : double.NaN;
+        double limit = DisplayServer.GetName() == "headless" ? ObstacleTimingLimit : ObstacleTimingLimitWindow;
+        Check(mean < limit, "Prekážky: čas fyziky", $"priemer {mean:F3} ms na krok sveta počas skúšok prekážok (limit {limit} ms)");
+    }
+
+    // Tvary jadra a Joltu sú z jedného opisu: každý kameň v lese (všetky sú elipsoidy, v Jolte mnohosten z 162 bodov), z každého ďalšieho druhu
+    // prítomného v lese aspoň jedna vec a ďalšie sa vyberú z pevného semena do 10. Zvislý lúč v Jolte (vrstva pevných vecí) a vrch v jadre
+    // (ObstacleField.TopAt, zem hlboko dole) sa líšia najviac o 2 cm.
+    private void ObstacleShapesAgree()
+    {
+        var solids = _main.Undergrowth.Solids;
+        var field = Car.Vehicle.Obstacles;
+        if (field is null || solids.Count == 0)
+        {
+            Check(false, "Prekážky: tvary jadra a Joltu", $"pole prekážok v aute {(field is null ? "chýba" : "je")}, pevných vecí {solids.Count}");
+            return;
+        }
+
+        var random = new Random(ObstacleSeed);
+        var chosen = new List<int>();
+        var present = new List<ObstacleShape>();
+        int boulders = 0;
+        bool onlyEllipsoids = true;
+        for (int i = 0; i < solids.Count; i++)
+        {
+            if (solids[i].Stone)
+            {
+                boulders++;
+                onlyEllipsoids &= solids[i].Shape == ObstacleShape.Ellipsoid;
+                chosen.Add(i);
+            }
+        }
+
+        foreach (var shape in Enum.GetValues<ObstacleShape>())
+        {
+            var indices = Enumerable.Range(0, solids.Count).Where(i => solids[i].Shape == shape).ToList();
+            if (indices.Count > 0)
+            {
+                present.Add(shape);
+                int index = indices[random.Next(indices.Count)];
+                if (!chosen.Contains(index))
+                {
+                    chosen.Add(index);
+                }
+            }
+        }
+
+        int target = boulders + RayItems;
+        while (chosen.Count < target && chosen.Count < solids.Count)
+        {
+            int index = random.Next(solids.Count);
+            if (!chosen.Contains(index))
+            {
+                chosen.Add(index);
+            }
+        }
+
+        var result = CompareTops(chosen.Select(i => solids[i]).ToList(), field, random);
+        string kinds = string.Join(", ", present.Select(shape => $"{shape} {solids.Count(solid => solid.Shape == shape)}"));
+        Check(boulders > 0 && onlyEllipsoids && chosen.Count == Math.Min(target, solids.Count) && result.Enough && result.Disagree == 0 && result.Worst <= RayLimit,
+            "Prekážky: tvary jadra a Joltu",
+            $"{chosen.Count} vecí z {solids.Count}, z toho všetkých {boulders} kameňov (všetky elipsoidy {onlyEllipsoids}; druhy v lese: {kinds}), {result.Compared} lúčov, "
+            + $"najväčší rozdiel vrchu {result.Worst * 1000:F1} mm (limit 20 mm), jeden tvar vidí vec a druhý nie {result.Disagree} (má byť 0), vynechaných pri okraji {result.Skipped}");
+    }
+
+    // Silne naklonené tvary všetkých druhov (elipsoid s rôznymi polosami, kváder, peň, ležiaci kmeň) s telesom v Jolte z toho istého opisu: kontrola, že bázu
+    // z Godotu jadro prijme s rovnakými osami aj smerom otáčania. Na strmo naklonenom tvare by zlá os alebo opačný smer dali rozdiel v centimetroch.
+    private IEnumerator ObstacleTiltedShapes()
+    {
+        var tilts = new[]
+        {
+            new Basis(new Vector3(0.6f, 0.3f, -0.74f).Normalized(), 0.50f) * new Basis(Vector3.Up, 0.9f),
+            new Basis(new Vector3(-0.2f, 0.5f, 0.84f).Normalized(), 0.45f) * new Basis(Vector3.Up, -1.7f),
+            new Basis(new Vector3(0.9f, 0.1f, 0.4f).Normalized(), 0.40f) * new Basis(Vector3.Up, 2.4f),
+            new Basis(new Vector3(0.1f, -0.3f, 0.95f).Normalized(), 0.55f) * new Basis(Vector3.Up, 0.2f),
+        };
+        double ground = _main.Ground.Sample(0, 100).Height;
+        var items = new List<Undergrowth.SolidShape>();
+        for (int i = 0; i < tilts.Length; i++)
+        {
+            var centre = new Vector3(-7 + 4.5f * i, (float)ground + 0.8f, 100 + 2 * (i % 2));
+            items.Add(new Undergrowth.SolidShape(ObstacleShape.Ellipsoid, true, centre, tilts[i], new Vector3(0.55f, 0.3f, 0.4f)));
+            items.Add(new Undergrowth.SolidShape(ObstacleShape.Box, true, centre + new Vector3(0, 0, 4), tilts[i], new Vector3(0.5f, 0.2f, 0.3f)));
+            items.Add(new Undergrowth.SolidShape(ObstacleShape.Stump, false, centre + new Vector3(0, 0, 8), tilts[i], new Vector3(0.3f, 0.25f, 0.3f)));
+            items.Add(new Undergrowth.SolidShape(ObstacleShape.Log, false, centre + new Vector3(0, 0, 12), tilts[i], new Vector3(1.2f, 0.15f, 0.15f)));
+        }
+
+        foreach (var item in items)
+        {
+            AddTestSolid(item);
+        }
+
+        // Teleso v Jolte sa v prvom kroku po pridaní ešte nemusí dať do lúča.
+        yield return Wait(0.1);
+        var result = CompareTops(items, Car.Vehicle.Obstacles!, new Random(ObstacleSeed + 1));
+        ClearTestSolids();
+        Check(result.Enough && result.Disagree == 0 && result.Worst <= RayLimit, "Prekážky: naklonené tvary jadra a Joltu",
+            $"{items.Count} tvarov (elipsoid s rôznymi polosami, kváder, peň, kmeň, každý v 4 náklonoch do 32°), {result.Compared} lúčov, najväčší rozdiel vrchu {result.Worst * 1000:F1} mm (limit 20 mm), "
+            + $"jeden tvar vidí vec a druhý nie {result.Disagree} (má byť 0), vynechaných pri okraji {result.Skipped}");
+    }
+
+    // Lúče: z každej veci RaySamples zvislých lúčov v polovici rozmerov od stredu (hlboko vnútri obrysu, nábeh vrchu v jadre je pri okraji 3 cm).
+    // Vrch v Jolte je prvý zásah lúča, vrch v jadre ObstacleField.TopAt so zemou hlboko pod vecou; vzorky na okraji nábehu sa vynechajú.
+    private (double Worst, int Compared, int Skipped, int Disagree, bool Enough) CompareTops(IReadOnlyList<Undergrowth.SolidShape> items, ObstacleField field, Random random)
+    {
+        var space = _main.GetWorld3D().DirectSpaceState;
+        double worst = 0;
+        int compared = 0;
+        int skipped = 0;
+        int disagree = 0;
+        foreach (var solid in items)
+        {
+            double low = solid.Centre.Y - 8;
+            for (int k = 0; k < RaySamples; k++)
+            {
+                float along = (solid.Shape == ObstacleShape.Log ? 0.6f : 0.5f) * solid.Half.X * (float)(random.NextDouble() * 2 - 1);
+                float across = 0.5f * solid.Half.Z * (float)(random.NextDouble() * 2 - 1);
+                var plan = solid.Centre + solid.Frame * new Vector3(along, 0, across);
+                var hit = space.IntersectRay(PhysicsRayQueryParameters3D.Create(
+                    new Vector3(plan.X, solid.Centre.Y + 6, plan.Z), new Vector3(plan.X, solid.Centre.Y - 6, plan.Z), ObstacleLayerMask));
+                double top = field.TopAt(plan.X, plan.Z, low);
+                bool inCore = top > low + 1e-6;
+                if (hit.Count == 0 || !inCore)
+                {
+                    if (hit.Count > 0 || inCore)
+                    {
+                        disagree++;
+                    }
+
+                    continue;
+                }
+
+                // Plná výška bez nábehu: vrch nezávisí od výšky zeme pod ním.
+                if (Math.Abs(top - field.TopAt(plan.X, plan.Z, low + 1)) >= 1e-6)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                worst = Math.Max(worst, Math.Abs(hit["position"].AsVector3().Y - top));
+                compared++;
+            }
+        }
+
+        return (worst, compared, skipped, disagree, compared >= items.Count * RaySamples * 3 / 4);
+    }
+
+    // Na žiadny bod lesa (mriežka 1 m, dosah 0,35 m) nepripadá viac než 8 prekážok: počíta sa rovnako ako ObstacleField.Collect,
+    // podľa obdĺžnika obrysu v osiach X a Z (súčet |zložka osi| · polovičný rozmer) rozšíreného o dosah.
+    private void ObstacleOverlap()
+    {
+        var solids = _main.Undergrowth.Solids;
+        if (solids.Count == 0)
+        {
+            Check(false, "Prekážky: najviac 8 pri bode lesa", "žiadne pevné veci");
+            return;
+        }
+
+        var extents = new (double X, double Z)[solids.Count];
+        double minX = double.PositiveInfinity;
+        double minZ = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity;
+        double maxZ = double.NegativeInfinity;
+        for (int i = 0; i < solids.Count; i++)
+        {
+            var s = solids[i];
+            double ex = Math.Abs(s.Frame.Column0.X) * s.Half.X + Math.Abs(s.Frame.Column1.X) * s.Half.Y + Math.Abs(s.Frame.Column2.X) * s.Half.Z + ObstacleNearReach;
+            double ez = Math.Abs(s.Frame.Column0.Z) * s.Half.X + Math.Abs(s.Frame.Column1.Z) * s.Half.Y + Math.Abs(s.Frame.Column2.Z) * s.Half.Z + ObstacleNearReach;
+            extents[i] = (ex, ez);
+            minX = Math.Min(minX, s.Centre.X - ex);
+            maxX = Math.Max(maxX, s.Centre.X + ex);
+            minZ = Math.Min(minZ, s.Centre.Z - ez);
+            maxZ = Math.Max(maxZ, s.Centre.Z + ez);
+        }
+
+        int columns = (int)Math.Ceiling(maxX - minX) + 1;
+        int rows = (int)Math.Ceiling(maxZ - minZ) + 1;
+        var counts = new int[columns * rows];
+        for (int i = 0; i < solids.Count; i++)
+        {
+            var s = solids[i];
+            int firstColumn = (int)Math.Ceiling(s.Centre.X - extents[i].X - minX);
+            int lastColumn = (int)Math.Floor(s.Centre.X + extents[i].X - minX);
+            int firstRow = (int)Math.Ceiling(s.Centre.Z - extents[i].Z - minZ);
+            int lastRow = (int)Math.Floor(s.Centre.Z + extents[i].Z - minZ);
+            for (int row = Math.Max(0, firstRow); row <= Math.Min(rows - 1, lastRow); row++)
+            {
+                for (int column = Math.Max(0, firstColumn); column <= Math.Min(columns - 1, lastColumn); column++)
+                {
+                    counts[row * columns + column]++;
+                }
+            }
+        }
+
+        int most = counts.Max();
+        Check(most <= ObstacleNearMax, "Prekážky: najviac 8 pri bode lesa",
+            $"{solids.Count} pevných vecí, v mriežke 1 m ({columns} × {rows} bodov) pripadá na bod najviac {most} prekážok (dosah {ObstacleNearReach} m, limit {ObstacleNearMax})");
+    }
+
+    // Pole prekážok v aute prežije zmenu ladenia auta (F2), zmenu stanice, R aj F5 (je to stále tá istá inštancia) a zmena trenia
+    // dreva alebo kameňa v ladení postaví nové pole, lebo trenie je v nemennom poli.
+    private IEnumerator ObstaclesSurvive()
+    {
+        _command = default;
+        var first = Car.Vehicle.Obstacles;
+        var cargo = Tuning.Find(SedanSection, "mass.cargo");
+        string? tuningError = Tuning.Set(SedanSection, "mass.cargo", 50);
+        yield return Wait(0.05);
+        bool tuned = tuningError is null && ReferenceEquals(Car.Vehicle.Obstacles, first);
+        Tuning.Set(SedanSection, "mass.cargo", cargo.Original);
+        PressKey(Key.Key2);
+        yield return Wait(0.05);
+        bool station = ReferenceEquals(Car.Vehicle.Obstacles, first);
+        PressKey(Key.R);
+        yield return Wait(0.05);
+        bool restart = ReferenceEquals(Car.Vehicle.Obstacles, first);
+        PressKey(Key.F5);
+        yield return Wait(0.05);
+        bool flatten = ReferenceEquals(Car.Vehicle.Obstacles, first);
+        Check(first is not null && tuned && station && restart && flatten, "Prekážky: pole prežije ladenie, stanicu, R a F5",
+            $"pole je {(first is null ? "prázdne" : "nastavené")}; po zmene ladenia auta rovnaké {tuned}, po zmene stanice {station}, po R {restart}, po F5 {flatten}");
+
+        var wood = Tuning.Find(SurfaceSection, "obstacle.wood");
+        var stone = Tuning.Find(SurfaceSection, "obstacle.stone");
+        bool changed = Tuning.Set(SurfaceSection, "obstacle.wood", wood.Original / 2) is null;
+        yield return Wait(0.05);
+        var afterWood = Car.Vehicle.Obstacles;
+        bool woodRebuilt = changed && afterWood is not null && !ReferenceEquals(afterWood, first);
+        changed = Tuning.Set(SurfaceSection, "obstacle.stone", stone.Original / 2) is null;
+        yield return Wait(0.05);
+        var afterStone = Car.Vehicle.Obstacles;
+        bool stoneRebuilt = changed && afterStone is not null && !ReferenceEquals(afterStone, afterWood);
+        // Rovnaká hodnota znova pole nestavia, hodnota mimo rozsah sa odmietne a pole ostane.
+        Tuning.Set(SurfaceSection, "obstacle.stone", stone.Original / 2);
+        string? tooMuch = Tuning.Set(SurfaceSection, "obstacle.wood", 3);
+        yield return Wait(0.05);
+        bool kept = ReferenceEquals(Car.Vehicle.Obstacles, afterStone) && tooMuch is not null && wood.Value == wood.Original / 2;
+        Tuning.Set(SurfaceSection, "obstacle.wood", wood.Original);
+        Tuning.Set(SurfaceSection, "obstacle.stone", stone.Original);
+        yield return Wait(0.05);
+        Check(woodRebuilt && stoneRebuilt && kept && Car.Vehicle.Obstacles is not null, "Prekážky: zmena trenia postaví pole nanovo",
+            $"po zmene dreva nové pole {woodRebuilt}, po zmene kameňa nové pole {stoneRebuilt}, nezmenená alebo odmietnutá hodnota pole nemení {kept} (3 sa odmietne: {tooMuch is not null})");
+    }
+
+    // Výška ťažiska auta nad rovinou po ustálení a poloha ľavého predného kolesa; základ pre skúšky pňov a kameňov.
+    private IEnumerator ObstacleRest()
+    {
+        ClearTestSolids();
+        _command = default;
+        Car.PlaceAt(0, ObstacleZ, 0);
+        yield return Wait(2);
+        _restHeight = Car.Vehicle.Position.Y - _main.Ground.Sample(0, ObstacleZ).Height;
+        _frontLeftWheel = Car.Vehicle.GetWheelPose(0).LocalPosition;
+    }
+
+    // Peň nižší než svetlá výška (12 cm) pod ľavým predným kolesom: kolesá ho nesú, karoséria sa ho nedotkne (žiadny náraz v Jolte).
+    private IEnumerator WheelOnLowStump()
+    {
+        double clearance = _main.Config.BodyClearance;
+        double height = 0.12;
+        var stump = TestStump(_frontLeftWheel.X, ObstacleZ + _frontLeftWheel.Z, height, 0.30);
+        AddTestSolid(stump);
+        int contacts = Car.ContactTicks;
+        int nanBefore = Car.NanResets;
+        Car.PlaceAt(0, ObstacleZ, 0);
+        yield return Wait(4);
+
+        double lift = Car.Vehicle.Position.Y - _main.Ground.Sample(0, ObstacleZ).Height - _restHeight;
+        double load = Car.Vehicle.GetWheel(0).NormalForce;
+        double speed = Car.Vehicle.LinearVelocity.Length;
+        int hits = Car.ContactTicks - contacts;
+        ClearTestSolids();
+        Check(height < clearance && hits == 0 && lift > 0.01 && load > 1000 && speed < 0.1 && Car.NanResets == nanBefore,
+            "Prekážky: koleso na nízkom pni",
+            $"peň {height * 100:F0} cm je nižší než svetlá výška {clearance * 100:F1} cm: nárazy karosérie {hits} (má byť 0), zdvih auta {lift * 100:F1} cm (nad 1 cm), "
+            + $"zaťaženie predného ľavého kolesa {load:F0} N (nad 1000), rýchlosť {speed:F3} m/s (pod 0.1)");
+    }
+
+    // Auto položené stredom na peň alebo kameň: auto sa spustí 1 cm nad vrch veci a sadne si na ňu spodkom, kolesá sú na zemi. Po 3 s sa za ďalšiu
+    // sekundu neposunie viac než o 2 cm (rýchlosť jadra sa nemeria, lebo pri oporení o teleso v Jolte ostáva nenulová), nepadlo pod úroveň zeme
+    // (neprepadlo cez vec) a nevyletelo. Spustenie z hĺbky vo veci sa nepoužije: Jolt by auto z preniknutia o 15 cm vystrelil o metre vyššie.
+    private IEnumerator CarOnObstacle(string what, Undergrowth.SolidShape solid)
+    {
+        AddTestSolid(solid);
+        int contacts = Car.ContactTicks;
+        int nanBefore = Car.NanResets;
+        double ground = _main.Ground.Sample(0, ObstacleZ).Height;
+        double top = solid.Centre.Y + solid.Half.Y - ground;
+        Car.PlaceAt(0, ObstacleZ, 0);
+        double raise = Math.Max(0, top - _main.Config.BodyClearance + CarOnObstacleGap);
+        var start = Car.Vehicle.Position;
+        Car.Teleport(new Vec3(start.X, start.Y + raise, start.Z), Car.Vehicle.Orientation, 0, 0);
+        yield return Wait(3);
+        var settled = Car.Vehicle.Position;
+        yield return Wait(1);
+
+        double lift = Car.Vehicle.Position.Y - ground - _restHeight;
+        double drift = (Car.Vehicle.Position - settled).Length;
+        double tilt = WorldTilt();
+        int hits = Car.ContactTicks - contacts;
+        ClearTestSolids();
+        Check(drift < 0.02 && lift > -0.02 && lift < 0.4 && tilt < 20 && Car.NanResets == nanBefore, $"Prekážky: auto na {what}",
+            $"vec {top * 100:F0} cm vysoká pod stredom auta: po 4 s zdvih auta {lift * 100:F1} cm (medzi −2 a 40 cm), za poslednú sekundu posun {drift * 1000:F1} mm (pod 20 mm), "
+            + $"náklon {tilt:F1}° (pod 20°), nárazy karosérie {hits}");
+    }
+
+    // Prejazd pňa 20 cm ľavým kolesom pri 35 km/h v neutráli: auto sa zdvihne aspoň o 5 cm alebo spomalí aspoň o 2 km/h.
+    // Pri tom zmena rýchlosti nad 3 m/s za 0,1 s nastane iba pri náraze karosérie (rastie ContactTicks).
+    private IEnumerator CrossStump()
+    {
+        AddTestSolid(TestStump(_frontLeftWheel.X, CrossStumpZ, CrossHeight, 0.25));
+        _command = default;
+        Car.PlaceAt(0, CrossStartZ, 0);
+        yield return Wait(1);
+        Car.Teleport(Car.Vehicle.Position, Car.Vehicle.Orientation, CrossSpeed, 0);
+        int contacts = Car.ContactTicks;
+        int nanBefore = Car.NanResets;
+        var watch = new SpeedWatch();
+        double restSum = 0;
+        int restCount = 0;
+        double maxY = double.NegativeInfinity;
+        double before = double.NaN;
+        double after = double.PositiveInfinity;
+        double axleZ = _frontLeftWheel.Z;
+        for (int tick = 0; tick < Ticks(CrossSeconds); tick++)
+        {
+            yield return null;
+            var car = Car.Vehicle;
+            double speed = car.LinearVelocity.Length;
+            watch.Step(speed, Car.ContactTicks);
+            // Základná výška je priemer prvej polovice sekundy, kým je pň ešte ďaleko.
+            if (tick >= Ticks(0.3) && tick < Ticks(0.8))
+            {
+                restSum += car.Position.Y;
+                restCount++;
+            }
+
+            maxY = Math.Max(maxY, car.Position.Y);
+            double toStump = car.Position.Z + axleZ - CrossStumpZ;
+            if (double.IsNaN(before) && toStump <= 1.0)
+            {
+                before = speed;
+            }
+
+            if (!double.IsNaN(before))
+            {
+                after = Math.Min(after, speed);
+            }
+        }
+
+        double lift = maxY - restSum / restCount;
+        double slowdown = before - after;
+        int hits = Car.ContactTicks - contacts;
+        ClearTestSolids();
+        Check(lift >= CrossMinLift || slowdown >= CrossMinSlowdown, "Prekážky: prejazd pňa 20 cm pri 35 km/h",
+            $"zdvih auta {lift * 100:F1} cm (aspoň 5 cm) alebo spomalenie {slowdown * 3.6:F1} km/h (aspoň 2 km/h), nárazy karosérie {hits}");
+        Check(watch.Violations == 0 && Car.NanResets == nanBefore, "Prekážky: prudká zmena rýchlosti iba pri náraze",
+            $"okien 0,1 s s tou zmenou rýchlosti nad 3 m/s bez rastu ContactTicks: {watch.Violations} (má byť 0); najväčšia zmena bez nárazu {watch.WorstFree:F2} m/s, s nárazom {watch.WorstContact:F2} m/s");
+    }
+
+    // Trenie dreva v ladení sa dostane ku kolesu: auto stojí na nízkej širokej doske (drevo) a 2 s ide naplno v prvom prevode.
+    // Pri nízkom trení dosky je rýchlosť menej než polovica rýchlosti pri vysokom.
+    private IEnumerator ObstacleFriction()
+    {
+        var wood = Tuning.Find(SurfaceSection, "obstacle.wood");
+        double ground = _main.Ground.Sample(0, ObstacleZ).Height;
+        var board = new Undergrowth.SolidShape(ObstacleShape.Box, false, new Vector3(0, (float)ground, (float)(ObstacleZ - 15)), Basis.Identity, new Vector3(3, 0.03f, 20));
+        AddTestSolid(board, false);
+        var speeds = new double[2];
+        double[] values = [FrictionLow, FrictionHigh];
+        for (int run = 0; run < values.Length; run++)
+        {
+            Tuning.Set(SurfaceSection, "obstacle.wood", values[run]);
+            _command = default;
+            Car.PlaceAt(0, ObstacleZ, 0);
+            yield return Wait(1);
+            yield return ShiftToGear(1);
+            _command = new DriverCommands { Throttle = 1 };
+            yield return Wait(FrictionSeconds);
+            speeds[run] = Car.Vehicle.LinearVelocity.Length;
+            _command = default;
+        }
+
+        Tuning.Set(SurfaceSection, "obstacle.wood", wood.Original);
+        ClearTestSolids();
+        Check(speeds[1] > 2 && speeds[0] < 0.5 * speeds[1], "Prekážky: trenie z ladenia sa dostane ku kolesu",
+            $"po {FrictionSeconds:F0} s plného plynu na doske {speeds[0]:F2} m/s pri trení {FrictionLow} a {speeds[1]:F2} m/s pri {FrictionHigh} (prvá má byť pod polovicou druhej, druhá nad 2 m/s)");
+    }
+
+    // Nábeh na pevné veci v lese (kameň, peň, kmeň; po dve z každého druhu s voľným pásom): auto ide 9.3 m/s v neutráli. Prudké
+    // zastavenie (zmena rýchlosti nad 3 m/s za 0,1 s) je pri nich len náraz karosérie, takže vždy rastie ContactTicks.
+    private IEnumerator ForestApproach()
+    {
+        var solids = _main.Undergrowth.Solids;
+        var trees = ForestArea.Trees;
+        var kinds = new[] { (ObstacleShape.Ellipsoid, true), (ObstacleShape.Stump, false), (ObstacleShape.Log, false) };
+        int runs = 0;
+        int violations = 0;
+        int stops = 0;
+        double worstFree = 0;
+        double worstContact = 0;
+        int nanBefore = Car.NanResets;
+        var seen = new List<string>();
+        foreach (var (shape, stone) in kinds)
+        {
+            int done = 0;
+            for (int i = 0; i < solids.Count && done < ApproachPerKind; i++)
+            {
+                var solid = solids[i];
+                if (solid.Shape != shape || solid.Stone != stone || !ApproachIsClear(i, solids, trees) || ApproachSlopeAt(solid) >= ApproachSlope)
+                {
+                    continue;
+                }
+
+                done++;
+                _command = default;
+                Car.PlaceAt(solid.Centre.X + ApproachStart, solid.Centre.Z, -Math.PI / 2);
+                Car.Teleport(Car.Vehicle.Position, Car.Vehicle.Orientation, ApproachSpeed, 0);
+                int contacts = Car.ContactTicks;
+                double speedAtEnd = 0;
+                var watch = new SpeedWatch();
+                for (int tick = 0; tick < Ticks(ApproachSeconds); tick++)
+                {
+                    yield return null;
+                    speedAtEnd = Car.Vehicle.LinearVelocity.Length;
+                    watch.Step(speedAtEnd, Car.ContactTicks);
+                }
+
+                runs++;
+                violations += watch.Violations;
+                worstFree = Math.Max(worstFree, watch.WorstFree);
+                worstContact = Math.Max(worstContact, watch.WorstContact);
+                bool stopped = watch.WorstContact > AbruptChange;
+                stops += stopped ? 1 : 0;
+                seen.Add($"{shape}#{i} {speedAtEnd:F1} m/s po {Car.ContactTicks - contacts} nárazoch");
+            }
+        }
+
+        Check(runs > 0 && violations == 0 && Car.NanResets == nanBefore, "Prekážky: nábeh na veci v lese",
+            $"{runs} nábehov 9.3 m/s, prudká zmena rýchlosti bez rastu ContactTicks {violations} (má byť 0), najväčšia zmena bez nárazu {worstFree:F2} m/s, "
+            + $"s nárazom {worstContact:F2} m/s (nárazom sa auto prudko zastavilo {stops}×); {string.Join("; ", seen)}");
+    }
+
+    // Pás pred vecou (od nej 12 m na východ, široký ±1.4 m plus polomer okolia) je bez stromov a iných pevných vecí.
+    private static bool ApproachIsClear(int index, IReadOnlyList<Undergrowth.SolidShape> solids, IReadOnlyList<TreeSpot> trees)
+    {
+        var solid = solids[index];
+        double near = solid.Centre.X - 2;
+        double far = solid.Centre.X + ApproachStart + 2;
+        foreach (var tree in trees)
+        {
+            if (tree.X + tree.Radius >= near && tree.X - tree.Radius <= far && Math.Abs(tree.Z - solid.Centre.Z) < ApproachCorridor + tree.Radius)
+            {
+                return false;
+            }
+        }
+
+        for (int j = 0; j < solids.Count; j++)
+        {
+            var other = solids[j];
+            double reach = Math.Max(other.Half.X, Math.Max(other.Half.Y, other.Half.Z));
+            if (j != index && other.Centre.X + reach >= near && other.Centre.X - reach <= far && Math.Abs(other.Centre.Z - solid.Centre.Z) < ApproachCorridor + reach)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Najväčší sklon (tangens) terénu pozdĺž nábehu.
+    private double ApproachSlopeAt(Undergrowth.SolidShape solid)
+    {
+        double steepest = 0;
+        for (double x = solid.Centre.X; x <= solid.Centre.X + ApproachStart + 1e-9; x += 0.5)
+        {
+            var normal = _main.Ground.Sample(x, solid.Centre.Z).Normal;
+            steepest = Math.Max(steepest, Math.Sqrt(normal.X * normal.X + normal.Z * normal.Z) / normal.Y);
+        }
+
+        return steepest;
+    }
+
+    // Peň (zvislý valec) stojí na zemi: spodok je na zemi, vrch o height vyššie.
+    private Undergrowth.SolidShape TestStump(double x, double z, double height, double radius)
+    {
+        double ground = _main.Ground.Sample(x, z).Height;
+        return new Undergrowth.SolidShape(ObstacleShape.Stump, false, new Vector3((float)x, (float)(ground + height / 2), (float)z), Basis.Identity,
+            new Vector3((float)radius, (float)(height / 2), (float)radius));
+    }
+
+    // Kameň (guľa) vyčnieva nad zem o top: stred je o top − radius nad zemou.
+    private Undergrowth.SolidShape TestStone(double x, double z, double radius, double top)
+    {
+        double ground = _main.Ground.Sample(x, z).Height;
+        return new Undergrowth.SolidShape(ObstacleShape.Ellipsoid, true, new Vector3((float)x, (float)(ground + top - radius), (float)z), Basis.Identity,
+            new Vector3((float)radius, (float)radius, (float)radius));
+    }
+
+    // Vec navyše: do poľa prekážok jadra a, ak má teleso, aj do Joltu (tvar z toho istého opisu ako v lese).
+    private void AddTestSolid(Undergrowth.SolidShape solid, bool withBody = true)
+    {
+        _testSolids.Add(solid);
+        if (withBody)
+        {
+            var body = Undergrowth.CreateBody(solid);
+            _main.AddChild(body);
+            _testBodies.Add(body);
+        }
+
+        _main.SetExtraSolids(_testSolids.ToArray());
+    }
+
+    private void ClearTestSolids()
+    {
+        foreach (var body in _testBodies)
+        {
+            _main.RemoveChild(body);
+            body.QueueFree();
+        }
+
+        _testBodies.Clear();
+        _testSolids.Clear();
+        _main.SetExtraSolids(null);
+    }
+
+    // Mokrade (AC6): na mriežke 1 m, x od −196 do −98 a |z| ≤ 190, mimo pásu ±8 m od osi cesty a mimo lúky je aspoň 1.2 %
+    // plochy nad 0.70, aspoň 50 % pod 0.45 a susedné body sa líšia najviac o 0.17.
+    private void WetlandSpread()
+    {
+        const int x0 = -196;
+        const int z0 = -190;
+        int nx = -98 - x0 + 1;
+        int nz = 190 - z0 + 1;
+        var moisture = new double[nx, nz];
+        var counted = new bool[nx, nz];
+        int area = 0;
+        int wet = 0;
+        int dry = 0;
+        for (int i = 0; i < nx; i++)
+        {
+            for (int k = 0; k < nz; k++)
+            {
+                double x = x0 + i;
+                double z = z0 + k;
+                double u = x - ForestArea.RoadCentre(z);
+                if (Math.Abs(u) <= 8 || ForestArea.IsMeadow(u, z))
+                {
+                    continue;
+                }
+
+                counted[i, k] = true;
+                moisture[i, k] = ForestArea.MoistureAt(x, z);
+                area++;
+                wet += moisture[i, k] > 0.70 ? 1 : 0;
+                dry += moisture[i, k] < 0.45 ? 1 : 0;
+            }
+        }
+
+        double step = 0;
+        for (int i = 0; i < nx; i++)
+        {
+            for (int k = 0; k < nz; k++)
+            {
+                if (!counted[i, k])
+                {
+                    continue;
+                }
+
+                if (i + 1 < nx && counted[i + 1, k])
+                {
+                    step = Math.Max(step, Math.Abs(moisture[i, k] - moisture[i + 1, k]));
+                }
+
+                if (k + 1 < nz && counted[i, k + 1])
+                {
+                    step = Math.Max(step, Math.Abs(moisture[i, k] - moisture[i, k + 1]));
+                }
+            }
+        }
+
+        double wetShare = (double)wet / area;
+        double dryShare = (double)dry / area;
+        Check(wetShare >= 0.012 && dryShare >= 0.50 && step <= 0.17, "Mokrade: vlhkosť lesa",
+            $"nad 0.70 {wetShare:P1} plochy (aspoň 1.2 %), pod 0.45 {dryShare:P1} (aspoň 50 %), najväčší rozdiel susedov {step:F3} (najviac 0.17)");
+    }
+
+    // Vlhkosť pred mokradami a priehlbinami, skopírovaný vzorec ForestArea.MoistureAt: pás cesty, jamy, lúka a okraj oblasti.
+    // Nový vzorec sa porovnáva s touto kópiou, nie naopak.
+    private static double MoistureBefore(double x, double z)
+    {
+        double u = x - ForestArea.RoadCentre(z);
+        double moisture;
+        if (Math.Abs(u) < 1.9)
+        {
+            moisture = 0.45 + 0.06 * ForestArea.Noise(x, z, 9);
+        }
+        else if (ForestArea.IsMeadow(u, z))
+        {
+            moisture = 0.62 - 0.22 * Math.Clamp((-4 - u) / 40, 0, 1);
+        }
+        else
+        {
+            moisture = 0.32 + 0.06 * ForestArea.Noise(x, z, 13);
+        }
+
+        foreach (var hole in ForestArea.MudHoles)
+        {
+            moisture += (hole.Moisture - moisture) * ForestArea.HoleWeight(hole, x, z);
+        }
+
+        moisture = Math.Clamp(moisture, 0.05, 0.98);
+        double edge = (1 - ForestArea.Smoothstep(-98, -93, x)) * (1 - ForestArea.Smoothstep(191, 196, Math.Abs(z)));
+        return 0.15 + (moisture - 0.15) * edge;
+    }
+
+    // Cesta do 4.9 m od osi (vrátane jám), lúka, stanice a skúšobná dráha: vlhkosť je na 0.001 rovnaká ako pred zmenou.
+    private void UnchangedMoisture()
+    {
+        double worst = 0;
+        int points = 0;
+        void Compare(double x, double z)
+        {
+            points++;
+            worst = Math.Max(worst, Math.Abs(ForestArea.MoistureAt(x, z) - MoistureBefore(x, z)));
+        }
+
+        for (double z = -190; z <= 190; z += 0.5)
+        {
+            double axis = ForestArea.RoadCentre(z);
+            foreach (double u in new[] { -4.9, -4, -3.5, -3.2, -3, -2, -1, 0, 1, 2, 3, 3.5, 4.9 })
+            {
+                Compare(axis + u, z);
+            }
+        }
+
+        for (double z = -62; z <= 32; z += 1)
+        {
+            double axis = ForestArea.RoadCentre(z);
+            foreach (double offset in new[] { -4.5, -6, -10, -20, -30, -40 })
+            {
+                Compare(axis + offset, z);
+            }
+        }
+
+        foreach (int index in new[] { ForestRoadStation, MeadowStation, MudHoleStation })
+        {
+            Compare(TestTrack.Stations[index].X, TestTrack.Stations[index].Z);
+        }
+
+        double track = Math.Max(Math.Abs(TestTrack.MoistureAt(0, 0) - 0), Math.Abs(TestTrack.MoistureAt(-20, 170) - 0.12));
+        worst = Math.Max(worst, track);
+        Check(points > 0 && worst <= 0.001, "Mokrade: cesta, jamy, lúka a stanice",
+            $"bodov {points} a dve body skúšobnej dráhy, najväčšia odchýlka od vzorca pred zmenou {worst:F6} (najviac 0.001)");
+    }
+
+    // Suchý les (AC6): body lesa aspoň 20 m od osi cesty a aspoň 20 m od okraja každej mokrade nemajú blato (MixAt),
+    // a stred každej mokrade má vlhkosť aspoň 0.6.
+    private void WetlandDry()
+    {
+        int dry = 0;
+        int muddy = 0;
+        for (int x = -196; x <= -98; x++)
+        {
+            for (int z = -190; z <= 190; z++)
+            {
+                double u = x - ForestArea.RoadCentre(z);
+                if (Math.Abs(u) < WetDryRadius || ForestArea.IsMeadow(u, z))
+                {
+                    continue;
+                }
+
+                if (ForestArea.Wetlands.Any(w => Math.Sqrt((x - w.X) * (x - w.X) + (z - w.Z) * (z - w.Z)) < w.Radius + WetDryRadius))
+                {
+                    continue;
+                }
+
+                dry++;
+                muddy += ForestArea.MixAt(x, z).Mud > 0 ? 1 : 0;
+            }
+        }
+
+        double lowest = ForestArea.Wetlands.Min(w => ForestArea.MoistureAt(w.X, w.Z));
+        Check(dry > 0 && muddy == 0 && lowest >= 0.6, "Mokrade: suchý les a stredy",
+            $"bodov {dry} suchého lesa, z toho s blatom {muddy} (má byť 0), najnižšia vlhkosť v strede mokrade {lowest:F2} (aspoň 0.60)");
+    }
+
+    // Mokrade (AC7): vjazd rýchlosťou 10 km/h do mokrade, uviaznutie, spiatočka, navijak a rozbeh vedľa mokrade.
+    // Vjazd (x, z, uhol a): smer vjazdu je (sin a, cos a), auto začína polomer mokrade + 3 m pred stredom a ide k nemu.
+    private static readonly (double X, double Z, double Degrees)[] DriveIn =
+    [
+        (-174, -76, 330),
+        (-137, 119, 60),
+        (-109, -152, 150),
+    ];
+
+    // Mokraď, pri ktorej sa skúša rozbeh vedľa.
+    private const double LaunchX = -137;
+    private const double LaunchZ = 119;
+    private const double WetSpeed = 10 * KilometresPerHour;
+    private const double DriveStartMargin = 3;
+    private const double DriveSeconds = 14;
+    private const double DriveFullThrottle = 1;
+    private const double DriveCruiseThrottle = 0.2;
+    // Uviaznutie: pod 0.3 m/s aspoň 2 s a koleso na vlhkosti aspoň 0.75; spiatočka plynom 0.6 šesť sekúnd posunie auto menej než 1 m.
+    private const double WetStuckSpeed = 0.3;
+    private const double WetStuckSeconds = 2;
+    private const double WetStuckWheel = 0.75;
+    private const double WetReverseThrottle = 0.6;
+    private const double WetReverseSeconds = 6;
+    private const double WetReverseMaxShift = 1;
+    private const double WetLowReverseSeconds = 8;
+    // Navijak: najviac 4 ťahy; von je, keď sú všetky štyri kolesá pod 0.60.
+    private const double WetDryWheel = 0.60;
+    private const int WetPulls = 4;
+    private const double WetTreeRadius = 0.10;
+    private const double WetTreeSpan = 20;
+    private const double WetPullBeyond = 3;
+    private const double WetPullHeadroom = 0.4;
+    private const double WetAssistThrottle = 0.6;
+    private const double WetAssistSeconds = 5;
+    // Rozbeh: 15 m od okraja mokrade, na suchej zemi, sklon do 8 % v oboch osiach, voľná dráha bez stromov a podrastu.
+    private const double WetBeside = 15;
+    private const double WetLaunchDry = 0.45;
+    private const double WetLaunchSlope = 0.08;
+    private const double WetLaunchSeconds = 10;
+    private const double WetLaneHalfWidth = 1.2;
+    private const double WetLaneLength = 6;
+    // Stopa auta: 1.3 m dopredu a dozadu, 0.8 m do strán.
+    private const double WetFootAlong = 1.3;
+    private const double WetFootSide = 0.8;
+    // Suchý les: aspoň 20 m od osi cesty a od okraja každej mokrade.
+    private const double WetDryRadius = 20;
+
+    // Vzdialenosť auta od stredu mokrade vo vodorovnej rovine.
+    private double DistTo(Wetland wetland)
+    {
+        var p = Car.Vehicle.Position;
+        return Math.Sqrt((p.X - wetland.X) * (p.X - wetland.X) + (p.Z - wetland.Z) * (p.Z - wetland.Z));
+    }
+
+    // Vjazd do mokrade (AC7): auto ide 10 km/h z bodu polomer + 3 m pred stredom a plynie, kým neuviazne (pod 0.3 m/s aspoň 2 s).
+    // Spiatočka pri 2.2 bar 6 s, potom najprv upustiť kolesá na 0.8 bar a spiatočka 8 s, potom navijak s 0.8 bar; na konci sa vráti
+    // nastavený tlak. Ťah sa volí tak, aby lano posunulo auto najďalej od stredu (bez už použitého stromu).
+    private IEnumerator WetlandDriveIn((double X, double Z, double Degrees) entry)
+    {
+        var wetland = ForestArea.Wetlands.First(w => w.X == entry.X && w.Z == entry.Z);
+        double angle = entry.Degrees * Math.PI / 180;
+        var dir = new Vec3(Math.Sin(angle), 0, Math.Cos(angle));
+        string place = $"mokraď ({wetland.X:F0}, {wetland.Z:F0}) vjazd {entry.Degrees:F0}°";
+        FlattenForest();
+        double startDistance = wetland.Radius + DriveStartMargin;
+        Car.PlaceAt(wetland.X - dir.X * startDistance, wetland.Z - dir.Z * startDistance, Math.Atan2(dir.X, -dir.Z));
+        Car.Vehicle.TyrePressure = PressureHigh;
+        yield return Wait(0.5);
+        Car.Teleport(Car.Vehicle.Position, Car.Vehicle.Orientation, WetSpeed, 1);
+
+        bool through = false;
+        int slow = 0;
+        double finalSpeed = 0;
+        for (int i = Ticks(DriveSeconds); i > 0; i--)
+        {
+            double speed = Car.Vehicle.LinearVelocity.Length;
+            _command = new DriverCommands { Throttle = speed < WetSpeed ? DriveFullThrottle : DriveCruiseThrottle };
+            yield return null;
+            finalSpeed = Car.Vehicle.LinearVelocity.Length;
+            var p = Car.Vehicle.Position;
+            if ((p.X - wetland.X) * dir.X + (p.Z - wetland.Z) * dir.Z > wetland.Radius)
+            {
+                through = true;
+                break;
+            }
+
+            slow = speed < WetStuckSpeed ? slow + 1 : 0;
+            if (slow > Ticks(WetStuckSeconds))
+            {
+                break;
+            }
+        }
+
+        _command = default;
+        bool stuck = !through && slow > Ticks(WetStuckSeconds);
+        double wheelAtStuck = WetWheelMax();
+        double atStuck = DistTo(wetland);
+        double reverseShift = 0;
+        if (stuck)
+        {
+            yield return GearTo(-1);
+            yield return DriveAway(WetReverseThrottle, WetReverseSeconds);
+            reverseShift = _farthest;
+        }
+
+        Check(stuck && wheelAtStuck >= WetStuckWheel && reverseShift < WetReverseMaxShift, $"{place}: uviaznutie a spiatočka pri 2.2 bar",
+            through
+                ? "auto prešlo mokraďou, neuviazlo"
+                : !stuck
+                    ? $"neuviazlo do {DriveSeconds:F0} s, posledná rýchlosť {finalSpeed:F1} m/s"
+                    : $"pri 2.2 bar uviazlo {atStuck:F1} m od stredu, koleso na vlhkosti {wheelAtStuck:F2} (aspoň 0.75), spiatočka 6 s posunula o {reverseShift:F2} m (menej než 1 m)");
+        if (!stuck)
+        {
+            Car.Vehicle.TyrePressure = _main.Config.TyrePressure;
+            Check(false, $"{place}: navijak vytiahne do 4 ťahov pri 0.8 bar", "auto neuviazlo, navijak nebol potrebný");
+            yield break;
+        }
+
+        // Najprv upustiť kolesá na 0.8 bar a spiatočkou 8 s (bez limitu) auto posunúť, potom navijak s tým istým tlakom.
+        Car.Vehicle.TyrePressure = PressureLow;
+        yield return DriveAway(WetReverseThrottle, WetLowReverseSeconds);
+        double lowShift = _farthest;
+
+        int pulls = 0;
+        int last = -1;
+        while (WetWheelMax() >= WetDryWheel && pulls < WetPulls)
+        {
+            yield return GearTo(0);
+            int best = -1;
+            double bestDistance = DistTo(wetland) + WetPullHeadroom;
+            bool bestFront = false;
+            for (int i = 0; i < ForestArea.Trees.Count; i++)
+            {
+                var tree = ForestArea.Trees[i];
+                if (i == last || tree.Radius < WetTreeRadius || Math.Abs(tree.Z - wetland.Z) > WetTreeSpan || !PullLine(i, out _, out var pull, out bool front))
+                {
+                    continue;
+                }
+
+                double ex = tree.X - WetPullBeyond * pull.X - wetland.X;
+                double ez = tree.Z - WetPullBeyond * pull.Z - wetland.Z;
+                double far = Math.Sqrt(ex * ex + ez * ez);
+                if (far > bestDistance)
+                {
+                    bestDistance = far;
+                    best = i;
+                    bestFront = front;
+                }
+            }
+
+            if (best < 0)
+            {
+                Info($"{place}, ťah {pulls + 1}: žiadny ďalší strom s kmeňom aspoň 0.10 m v dosahu lana");
+                break;
+            }
+
+            pulls++;
+            last = best;
+            yield return PullOnTree(best, pulls);
+            if (WetWheelMax() >= WetDryWheel)
+            {
+                yield return GearTo(bestFront ? 1 : -1);
+                yield return DriveAway(WetAssistThrottle, WetAssistSeconds);
+            }
+        }
+
+        _main.Winch.Release();
+        double after = WetWheelMax();
+        Car.Vehicle.TyrePressure = _main.Config.TyrePressure;
+        Check(after < WetDryWheel, $"{place}: navijak vytiahne do 4 ťahov pri 0.8 bar",
+            $"pri 0.8 bar spiatočka 8 s posunula o {lowShift:F2} m (bez limitu), ťahov {pulls} (najviac 4), najvlhkejšie koleso {after:F2} (pod 0.60)");
+    }
+
+    // Sklon pod autom v osi jazdy a kolmo naň (rozdiel výšok v bodoch stôp kolies) je najviac 8 %.
+    private static bool GentleSlope(double x, double z, Vec3 dir)
+    {
+        double along = (ForestArea.HeightAt(x + WetFootAlong * dir.X, z + WetFootAlong * dir.Z, 0)
+            - ForestArea.HeightAt(x - WetFootAlong * dir.X, z - WetFootAlong * dir.Z, 0)) / (2 * WetFootAlong);
+        double side = (ForestArea.HeightAt(x + WetFootSide * dir.Z, z - WetFootSide * dir.X, 0)
+            - ForestArea.HeightAt(x - WetFootSide * dir.Z, z + WetFootSide * dir.X, 0)) / (2 * WetFootSide);
+        return Math.Abs(along) <= WetLaunchSlope && Math.Abs(side) <= WetLaunchSlope;
+    }
+
+    // Rozbeh (AC7): z kľudu 15 m vedľa mokrade (−137, 119) na suchej zemi, 10 km/h do 10 s.
+    private IEnumerator WetlandLaunch()
+    {
+        var wetland = ForestArea.Wetlands.First(w => w.X == LaunchX && w.Z == LaunchZ);
+        string place = $"mokraď ({wetland.X:F0}, {wetland.Z:F0}) rozbeh";
+        FlattenForest();
+        if (!LaunchSite(wetland, out var start, out var direction))
+        {
+            Check(false, $"{place}: miesto vedľa", "žiadne miesto 15 m od okraja so suchou stopou, sklonom do 8 % a voľnou dráhou");
+            yield break;
+        }
+
+        Car.PlaceAt(start.X, start.Z, Math.Atan2(direction.X, -direction.Z));
+        yield return Wait(2);
+        yield return ShiftToGear(1);
+        var from = Car.Vehicle.Position;
+        double wheelAtStart = WetWheelMax();
+        double launchSeconds = -1;
+        double metres = 0;
+        _command = new DriverCommands { Throttle = 1 };
+        for (int i = Ticks(WetLaunchSeconds); i > 0 && launchSeconds < 0; i--)
+        {
+            yield return null;
+            if (Car.Vehicle.LinearVelocity.Length >= WetSpeed)
+            {
+                launchSeconds = (Ticks(WetLaunchSeconds) - i + 1) * TickSeconds;
+                metres = (Car.Vehicle.Position - from).Length;
+            }
+        }
+
+        _command = default;
+        Check(launchSeconds > 0 && wheelAtStart < WetLaunchDry, $"{place}: 10 km/h do 10 s",
+            launchSeconds > 0
+                ? $"kolesá na vlhkosti najviac {wheelAtStart:F2} (pod 0.45), sklon do 8 %, na 10 km/h za {launchSeconds:F1} s a {metres:F1} m"
+                : $"10 km/h nedosiahnuté do 10 s, kolesá na vlhkosti {wheelAtStart:F2} (pod 0.45)");
+    }
+
+    // Miesto 15 m od okraja mokrade: 16 pozícií × 8 smerov; kolesá na vlhkosti pod 0.45, sklon do 8 % a voľná dráha bez stromov a podrastu.
+    private bool LaunchSite(Wetland wetland, out Vec3 start, out Vec3 direction)
+    {
+        for (int k = 0; k < 16; k++)
+        {
+            double angle = k * Math.PI / 8;
+            double outwardX = Math.Sin(angle);
+            double outwardZ = Math.Cos(angle);
+            double x = wetland.X + (wetland.Radius + WetBeside) * outwardX;
+            double z = wetland.Z + (wetland.Radius + WetBeside) * outwardZ;
+            double u = x - ForestArea.RoadCentre(z);
+            if (!ForestArea.Contains(x, z) || Math.Abs(u) <= 8 || ForestArea.IsMeadow(u, z))
+            {
+                continue;
+            }
+
+            for (int h = 0; h < 8; h++)
+            {
+                double turn = h * Math.PI / 4;
+                var drive = new Vec3(
+                    outwardX * Math.Cos(turn) - outwardZ * Math.Sin(turn),
+                    0,
+                    outwardX * Math.Sin(turn) + outwardZ * Math.Cos(turn));
+                if (DryFootprint(x, z, drive) && GentleSlope(x, z, drive) && ClearLane(x, z, drive))
+                {
+                    start = new Vec3(x, 0, z);
+                    direction = drive;
+                    return true;
+                }
+            }
+        }
+
+        start = default;
+        direction = default;
+        return false;
+    }
+
+    // Štyri kolesá auta smerujúceho do dir (WetFootSide do strán, WetFootAlong dopredu a dozadu) sú na vlhkosti pod 0.45.
+    private bool DryFootprint(double x, double z, Vec3 dir)
+    {
+        foreach (double side in new[] { -WetFootSide, WetFootSide })
+        {
+            foreach (double along in new[] { -WetFootAlong, WetFootAlong })
+            {
+                double px = x + side * dir.Z + along * dir.X;
+                double pz = z - side * dir.X + along * dir.Z;
+                if (_main.Ground.MoistureAt(px, pz) >= WetLaunchDry)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    // Voľná dráha pre auto: žiadny stojaci strom ani podrastová pevná vec v páse WetLaneHalfWidth od osi jazdy
+    // (plus polomer), od 3 m za začiatkom po WetLaneLength + 3 m dopredu.
+    private bool ClearLane(double x, double z, Vec3 direction)
+    {
+        for (int i = 0; i < ForestArea.Trees.Count; i++)
+        {
+            if (!_main.Trees.IsStanding(i))
+            {
+                continue;
+            }
+
+            var tree = ForestArea.Trees[i];
+            double dx = tree.X - x;
+            double dz = tree.Z - z;
+            double along = dx * direction.X + dz * direction.Z;
+            double across = Math.Abs(dx * direction.Z - dz * direction.X);
+            if (along > -3 && along < WetLaneLength + 3 && across < WetLaneHalfWidth + tree.Radius)
+            {
+                return false;
+            }
+        }
+
+        foreach (var solid in _main.Undergrowth.Solids)
+        {
+            double dx = solid.Centre.X - x;
+            double dz = solid.Centre.Z - z;
+            double reach = Math.Max(solid.Half.X, solid.Half.Z);
+            double along = dx * direction.X + dz * direction.Z;
+            double across = Math.Abs(dx * direction.Z - dz * direction.X);
+            if (along > -3 && along < WetLaneLength + 3 && across < WetLaneHalfWidth + reach)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Najvyššia vlhkosť pod štyrmi kolesami (zem z mapy, rovnako ako špina auta).
+    private double WetWheelMax()
+    {
+        var car = Car.Vehicle;
+        double highest = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            var contact = car.Position + car.Orientation.Rotate(car.GetWheelPose(i).LocalPosition);
+            highest = Math.Max(highest, _main.Ground.MoistureAt(contact.X, contact.Z));
+        }
+
+        return highest;
+    }
+
+    // Mokrade (AC7): tri vjazdy a rozbeh vedľa mokrade (−137, 119).
+    private IEnumerator WetlandEscapes()
+    {
+        foreach (var entry in DriveIn)
+        {
+            yield return WetlandDriveIn(entry);
+        }
+
+        yield return WetlandLaunch();
+        FlattenForest();
+    }
+
+    // Panel ladenia: každá predpona kľúča vo všetkých dátových súboroch (vozidlo, vodič, povrchy, vzhľad) má slovenský názov skupiny.
+    private void TuningGroupTitles()
+    {
+        var missing = new SortedSet<string>();
+        int entries = 0;
+        foreach (var entry in _main.Tuning.Entries)
+        {
+            entries++;
+            string prefix = entry.Key.Split('.')[0];
+            if (TuningPanel.GroupTitle(entry) == prefix)
+            {
+                missing.Add(prefix);
+            }
+        }
+
+        Check(entries > 0 && missing.Count == 0, "Panel ladenia: názvy skupín",
+            $"parametrov {entries}, predpony bez slovenského názvu: {(missing.Count == 0 ? "žiadne" : string.Join(", ", missing))} (má byť žiadne)");
+    }
+
+    // Sledovanie rýchlosti v okne 0,1 s: zmena nad 3 m/s je v poriadku iba vtedy, keď v okne rástol ContactTicks.
+    private sealed class SpeedWatch
+    {
+        private readonly Queue<(double Speed, int Contacts)> _window = new();
+
+        public int Violations { get; private set; }
+
+        public double WorstFree { get; private set; }
+
+        public double WorstContact { get; private set; }
+
+        public void Step(double speed, int contacts)
+        {
+            _window.Enqueue((speed, contacts));
+            if (_window.Count > Ticks(AbruptWindow) + 1)
+            {
+                _window.Dequeue();
+            }
+
+            if (_window.Count < Ticks(AbruptWindow) + 1)
+            {
+                return;
+            }
+
+            var oldest = _window.Peek();
+            double change = Math.Abs(speed - oldest.Speed);
+            if (contacts == oldest.Contacts)
+            {
+                WorstFree = Math.Max(WorstFree, change);
+                if (change > AbruptChange)
+                {
+                    Violations++;
+                }
+            }
+            else
+            {
+                WorstContact = Math.Max(WorstContact, change);
+            }
+        }
     }
 
     // Čas fyziky sa počíta zvlášť pre scenáre v blate: začiatok sa zapamätá a pri konci sa pripočíta rozdiel.

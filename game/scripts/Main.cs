@@ -65,6 +65,12 @@ public partial class Main : Node3D
     private double _moistureOffset;
     // Verzia ladenia, s ktorou sa naposledy prenieslo nastavenie vzhľadu do svetla a prostredia.
     private int _lookVersion;
+    // Prekážky pre kolesá: verzia ladenia, s ktorou sa naposledy kontrolovalo trenie dreva a kameňa, trenie v poli, ktoré má auto,
+    // a veci navyše (skúška); pole je nemenné, preto sa pri zmene trenia stavia nanovo.
+    private int _obstacleVersion;
+    private double _obstacleWood = double.NaN;
+    private double _obstacleStone = double.NaN;
+    private IReadOnlyList<Undergrowth.SolidShape>? _extraSolids;
     private CarVisual _visual = null!;
     // Výška ťažiska a polomer kolesa, s ktorými bol vzhľad postavený; pri zmene sa postaví nanovo.
     private double _visualCg;
@@ -275,6 +281,12 @@ public partial class Main : Node3D
         {
             // Ladenie sa prenáša pred autom v tom istom kroku sveta, aby stanica aj nová výška ťažiska boli už platné.
             Tuning.ApplyPending(Car, Ground);
+            if (Tuning.Version != _obstacleVersion)
+            {
+                _obstacleVersion = Tuning.Version;
+                ApplyObstacles();
+            }
+
             RebuildVisualIfShapeChanged();
             if (Tuning.Version != _moistureVersion)
             {
@@ -615,7 +627,33 @@ public partial class Main : Node3D
         Car = new CarBody(Config, Ground, controls);
         AddChild(Car);
         Car.PlaceAt(StartX, StartZ, 0);
+        _obstacleVersion = Tuning.Version;
+        ApplyObstacles();
         BuildVisual();
+    }
+
+    // Kolesá chodia po prekážkach z podrastu (Undergrowth.BuildField); trenie dreva a kameňa je z ladenia. Pole je nemenné, takže sa
+    // postaví nanovo iba pri zmene trenia alebo vecí navyše; auto (Vehicle) sa nikdy nevytvára znova, ostatné zmeny ladenia,
+    // stanice, R aj F5 pole nechávajú.
+    private void ApplyObstacles(bool force = false)
+    {
+        double wood = _surfaceParams["obstacle.wood"];
+        double stone = _surfaceParams["obstacle.stone"];
+        if (!force && Car.Vehicle.Obstacles is not null && wood == _obstacleWood && stone == _obstacleStone)
+        {
+            return;
+        }
+
+        Car.Vehicle.Obstacles = Undergrowth.BuildField(wood, stone, _extraSolids);
+        _obstacleWood = wood;
+        _obstacleStone = stone;
+    }
+
+    // Skúška: veci navyše sa pridajú do poľa prekážok jadra (ich telesá v Jolte pridáva skúška sama); null ich odstráni.
+    internal void SetExtraSolids(IReadOnlyList<Undergrowth.SolidShape>? extra)
+    {
+        _extraSolids = extra;
+        ApplyObstacles(force: true);
     }
 
     private void BuildVisual()

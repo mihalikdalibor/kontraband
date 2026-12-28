@@ -501,6 +501,11 @@ public sealed class TuningStore
             case "keyboard.steerLimit":
                 CheckRange(entry, value, 0, 1);
                 break;
+            case "susp.antiDiveFront":
+            case "susp.antiLiftRear":
+                // Tangens uhla bočného závesu: 1 je 45°, nad tým by náprava namiesto tlmenia nakláňania zdvíhala auto.
+                CheckRange(entry, value, 0, 1);
+                break;
             case "tyre.pressure":
             case "tyre.pressureNominal":
                 CheckRange(entry, value, 0.5, 3);
@@ -517,6 +522,11 @@ public sealed class TuningStore
                 break;
             case "soil.moistureOffset":
                 CheckRange(entry, value, -1, 1);
+                break;
+            // Trenie dreva a kameňa je násobok trenia pneumatiky, ako trenie povrchov: 0 až 2.
+            case "obstacle.wood":
+            case "obstacle.stone":
+                CheckRange(entry, value, 0, 2);
                 break;
             // Vzhľad: výška slnka v stupňoch, mäkkosť tieňov ako násobok rozmazania, hmla (začiatok a koniec v metroch,
             // krivka a najväčšia sýtosť bez jednotky), expozícia, úprava farieb a krivka obrazu, dohľad trávy v metroch.

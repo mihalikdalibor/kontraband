@@ -17,7 +17,14 @@ internal struct SoilContact
     public double Sinkage;
     public double MeanPressure;
     public double ShearK;
+
+    // Priemerné trenie povrchu pod kolesom (násobok trenia pneumatiky) a podiel zvislej sily, ktorý nesú prekážky (0 až 1).
+    public double FrictionScale;
+    public double RigidShare;
 }
+
+// Prekážky pri kolese: pole a indexy, ktoré Vehicle našlo raz na koleso a krok (Start je poloha v poli Indices).
+internal readonly record struct NearObstacles(ObstacleField? Field, int[]? Indices, int Start, int Count);
 
 // Styk kolesa s mäkkou zemou: guma je rad stĺpikov s tlakom κ·√e, pod nimi je zem s únosnosťou podľa Bekkera.
 internal static partial class WheelSoil
@@ -25,6 +32,11 @@ internal static partial class WheelSoil
     // Vzoriek pozdĺž dráhy kolesa na každú stranu od stredu a ich rozostup (m).
     private const int SamplesPerSide = 5;
     private const double SampleSpacing = 0.055;
+
+    // Pri prekážke je 8 stĺpikov na stranu (rozostup 3,4 cm) namiesto 5 (5,5 cm), s rovnakým dosahom FootprintHalfLength: dosah musí ostať,
+    // lebo kmeň vyšší než 19 cm sa gumy dotkne až 0,27 m od stredu. Viac stĺpikov by krok predražilo nad 0,5 ms na krok sveta.
+    private const int FineSamplesPerSide = 8;
+    private const double FineSpacing = FootprintHalfLength / FineSamplesPerSide;
 
     // Polovica dĺžky odtlačku pozdĺž dráhy kolesa (m): najvzdialenejšie stĺpiky od stredu.
     internal const double FootprintHalfLength = SamplesPerSide * SampleSpacing;
@@ -46,6 +58,15 @@ internal static partial class WheelSoil
 
     private const int SeriesIterations = 12;
     private const double SeriesTolerance = 1e-5;
+
+    // Pevný stĺpik na prekážke (m): tlak rastie ako stlačenie / √(stlačenie + RigidOnset), takže tesne po dotyku nepreskočí
+    // (čistá odmocnina má v nule nekonečnú tuhosť) a od niekoľkých centimetrov je rovnaký ako odmocnina.
+    private const double RigidOnset = 0.005;
+
+    // Sila na prekážke sa nakloní od zvislice najviac na tangens 60°; od tangensu 45° sa sklon plynulo zmenšuje (tanh),
+    // takže pri prechode cez hranicu sila neskočí.
+    private const double TiltKneeTan = 1.0;
+    private const double TiltLimitTan = 1.7320508075688772;
 
     // Smer kolesa vo vodorovnej rovine; auto na nose alebo na streche dostane smer −Z.
     public static Vec3 Horizontal(Vec3 direction)
@@ -100,11 +121,17 @@ internal static partial class WheelSoil
         1 + soil.RateGain * Math.Log(1 + Math.Max(0, rate) / soil.RateRef);
 
     // Sily pod kolesom. Pevná časť stĺpika sa nestláča a šmýka sa podľa trenia pneumatiky o povrch.
-    public static SoilContact Solve(DeformableGround ground, in SoilState soil, in WheelShape wheel, Vec3 hub, Vec3 forward, Vec3 axle, Vec3 hubVelocity, double tyreFriction)
+    // Bez zeme (hasSoil false, soil je prázdny) je celý styk pevný: používa sa na pevnom povrchu pri prekážke.
+    public static SoilContact Solve(DeformableGround ground, in SoilState soil, in WheelShape wheel, Vec3 hub, Vec3 forward, Vec3 axle, Vec3 hubVelocity, double tyreFriction, in NearObstacles near = default, bool hasSoil = true)
     {
         var contact = new SoilContact { Normal = Vec3.Up, ShearK = soil.ShearK };
         var along = Horizontal(forward);
         double speed = hubVelocity.Dot(along);
+        // Pri prekážke sa stĺpiky zahustia: úzky kmeň či kameň by hrubá mriežka nesla jedným radom stĺpikov
+        // a sila by pri nábehu a zjazde skákala po celých stĺpikoch.
+        bool fine = near.Count > 0;
+        int perSide = fine ? FineSamplesPerSide : SamplesPerSide;
+        double spacing = fine ? FineSpacing : SampleSpacing;
         var patch = new Patch(
             ground,
             soil,
@@ -118,9 +145,13 @@ internal static partial class WheelSoil
             hubVelocity.Y,
             Math.Clamp(Math.Abs(speed) / TrailSpeed, 0, 1),
             speed >= 0 ? 1 : -1,
-            SampleSpacing * wheel.Width / StripCount,
+            spacing * wheel.Width / StripCount,
             wheel.Width / StripCount / 2,
-            tyreFriction);
+            tyreFriction,
+            near,
+            hasSoil,
+            perSide,
+            spacing);
 
         var sums = new Sums();
         for (int strip = -StripCount / 2; strip <= StripCount / 2; strip++)
@@ -136,6 +167,12 @@ internal static partial class WheelSoil
         }
 
         var force = new Vec3(0, sums.Up, 0) + along * sums.Along + patch.Side * sums.Side;
+        if (sums.RigidUp > 0)
+        {
+            contact.RigidShare = sums.RigidUp / sums.Up;
+            force = LimitTilt(force, contact.RigidShare);
+        }
+
         contact.Touching = true;
         contact.Fz = force.Length;
         contact.Normal = force / contact.Fz;
@@ -143,9 +180,30 @@ internal static partial class WheelSoil
         contact.ShearX = sums.Shear;
         contact.ShearY = sums.Shear;
         contact.SoilShare = sums.Shear > 0 ? sums.SoilShear / sums.Shear : 0;
-        contact.Length = Math.Max(1, sums.CentreColumns) * SampleSpacing;
+        contact.Length = Math.Max(1, sums.CentreColumns) * patch.Spacing;
         contact.MeanPressure = sums.Up / Math.Max(sums.Area, 1e-6);
+        contact.FrictionScale = tyreFriction > 0 ? sums.Shear / (tyreFriction * sums.Up) : 1;
         return contact;
+    }
+
+    // Sila na prekážke môže mať takmer vodorovný smer (koleso pri stene) a vtedy by sa smer kolesa v rovine styku
+    // (InGroundPlane) skokom preklopil. Vodorovná zložka sa preto plynulo orezáva tak, aby sklon sily neprekročil 60° od zvislice,
+    // zvislá zložka ostáva, takže orezanie nepridá nosnú silu. Podiel prekážok na sile (weight) orezanie prelína s pôvodnou silou,
+    // aby sa pri prvom dotyku s prekážkou nič nezmenilo skokom.
+    internal static Vec3 LimitTilt(Vec3 force, double weight)
+    {
+        double horizontal = Math.Sqrt(force.X * force.X + force.Z * force.Z);
+        double tan = horizontal / force.Y;
+        if (!(tan > TiltKneeTan))
+        {
+            return force;
+        }
+
+        double span = TiltLimitTan - TiltKneeTan;
+        double limited = TiltKneeTan + span * Math.Tanh((tan - TiltKneeTan) / span);
+        double target = tan + (limited - tan) * weight;
+        double scale = target / tan;
+        return new Vec3(force.X * scale, force.Y, force.Z * scale);
     }
 
     // Tlak stĺpika na jednotku plochy styku je κ·√e, súčet na rovine dáva presne lineárnu tuhosť pneumatiky.
@@ -158,14 +216,15 @@ internal static partial class WheelSoil
         double offset = strip * p.Wheel.Width / StripCount;
         double centreY = p.Hub.Y - p.Wheel.Support + offset * p.LateralTilt;
         double bottom = double.NaN;
-        for (int q = 0; q <= 2 * SamplesPerSide; q++)
+        for (int q = 0; q <= 2 * p.PerSide; q++)
         {
-            double s = (SamplesPerSide - q) * SampleSpacing * p.Direction;
+            double s = (p.PerSide - q) * p.Spacing * p.Direction;
             double root = Math.Sqrt(p.Wheel.Radius * p.Wheel.Radius - s * s);
             double columnY = centreY + p.Wheel.Radius - root;
             var column = ReadColumn(in p, p.Hub.X + p.Along.X * s + p.Side.X * offset, p.Hub.Z + p.Along.Z * s + p.Side.Z * offset);
             double delta = column.Height - columnY;
-            if (q > SamplesPerSide && !double.IsNaN(bottom))
+            // Za vrchom prekážky by koleso podľa dna stopy prepadlo, preto sa pevný stĺpik prekážky neorezáva.
+            if (q > p.PerSide && !double.IsNaN(bottom) && !column.Rigid)
             {
                 double bottomDelta = Math.Min(column.Height, bottom) - columnY;
                 delta += (bottomDelta - delta) * p.Trail;
@@ -181,12 +240,12 @@ internal static partial class WheelSoil
                 }
             }
 
-            if (q == SamplesPerSide)
+            if (q == p.PerSide)
             {
                 bottom = delta > 0 ? column.Height - sunk : Math.Min(column.Height, columnY);
                 if (strip == 0)
                 {
-                    contact.Sinkage = Math.Max(0, column.Base.Height - Math.Min(bottom, column.Base.Height));
+                    contact.Sinkage = column.Rigid ? 0 : Math.Max(0, column.Base.Height - Math.Min(bottom, column.Base.Height));
                 }
             }
         }
@@ -197,15 +256,85 @@ internal static partial class WheelSoil
     // Rozhoduje smer, v ktorom sa povrch na koncoch plochy líši (najprv pozdĺž kolesa); líši sa v oboch, berie sa priemer podielov.
     private static Column ReadColumn(in Patch p, double x, double z)
     {
+        var column = ReadGroundColumn(in p, x, z);
+        return p.Near.Count > 0 ? WithObstacle(in p, in column, x, z) : column;
+    }
+
+    // Vrch prekážky nad zemou stĺpika urobí zo stĺpika pevný: bez mäkkej časti, s trením prekážky a jej sklonom.
+    // Z viacerých prekážok vyhrá najvyšší vrch.
+    private static Column WithObstacle(in Patch p, in Column column, double x, double z)
+    {
+        double top = column.Height;
+        double friction = 0;
+        var near = p.Near;
+        for (int k = 0; k < near.Count; k++)
+        {
+            if (near.Field!.TopAt(near.Indices![near.Start + k], x, z, column.Height, out double candidate, out double candidateFriction) && candidate > top)
+            {
+                top = candidate;
+                friction = candidateFriction;
+            }
+        }
+
+        if (!(top > column.Height))
+        {
+            return column;
+        }
+
+        // Sklon vrchu naprieč pásom: rozdiel výšok na okrajoch pásu (zem alebo prekážka) delený šírkou pásu.
+        double ex = p.Side.X * p.HalfStrip;
+        double ez = p.Side.Z * p.HalfStrip;
+        double slope = (SurfaceTop(in p, x + ex, z + ez) - SurfaceTop(in p, x - ex, z - ez)) / (2 * p.HalfStrip);
+
+        // Sklon vrchu pozdĺž kolesa: rozdiel výšok na koncoch plochy stĺpika delený jej dĺžkou.
+        double ax = p.Along.X * (p.Spacing / 2);
+        double az = p.Along.Z * (p.Spacing / 2);
+        double along = (SurfaceTop(in p, x + ax, z + az) - SurfaceTop(in p, x - ax, z - az)) / p.Spacing;
+
+        // Stlačenie gumy sa meria kolmo na povrch prekážky, nie zvisle: na strmom nábehu (kmeň má tesne pri obryse takmer
+        // zvislú stenu) by zvislý prienik rástol niekoľkonásobne rýchlejšie než skutočný a sila by pri dotyku skákala.
+        double cosine = 1 / Math.Sqrt(1 + slope * slope + along * along);
+        return column with
+        {
+            Height = top,
+            SoftFraction = 0,
+            HardFriction = friction,
+            Rigid = true,
+            ObstacleSlope = slope,
+            ObstacleCosine = cosine,
+        };
+    }
+
+    // Výška zeme (so zmenou od kolesa) alebo vrch prekážky v bode, podľa toho, čo je vyššie.
+    private static double SurfaceTop(in Patch p, double x, double z)
+    {
+        double height = p.Ground.BaseHeight(x, z) + p.Ground.DeltaAt(x, z);
+        double top = height;
+        var near = p.Near;
+        for (int k = 0; k < near.Count; k++)
+        {
+            if (near.Field!.TopAt(near.Indices![near.Start + k], x, z, height, out double candidate, out _) && candidate > top)
+            {
+                top = candidate;
+            }
+        }
+
+        return top;
+    }
+
+    private static Column ReadGroundColumn(in Patch p, double x, double z)
+    {
         var ground = p.Ground;
-        double dx = p.Along.X * (SampleSpacing / 2);
-        double dz = p.Along.Z * (SampleSpacing / 2);
+        double dx = p.Along.X * (p.Spacing / 2);
+        double dz = p.Along.Z * (p.Spacing / 2);
         double sx = p.Side.X * p.HalfStrip;
         double sz = p.Side.Z * p.HalfStrip;
-        bool firstSoft = ground.IsSoft(x - dx, z - dz);
-        bool lastSoft = ground.IsSoft(x + dx, z + dz);
-        bool leftSoft = ground.IsSoft(x - sx, z - sz);
-        bool rightSoft = ground.IsSoft(x + sx, z + sz);
+        // Bez zeme (pevný povrch pri prekážke) je každý stĺpik pevný, aj keď sa okraj odtlačku dotkne mäkkého povrchu.
+        bool hasSoil = p.HasSoil;
+        bool firstSoft = hasSoil && ground.IsSoft(x - dx, z - dz);
+        bool lastSoft = hasSoil && ground.IsSoft(x + dx, z + dz);
+        bool leftSoft = hasSoil && ground.IsSoft(x - sx, z - sz);
+        bool rightSoft = hasSoil && ground.IsSoft(x + sx, z + sz);
         var baseSample = ground.BaseSample(x, z);
         ground.SampleCell(x, z, out double dh, out double compaction, out double kneading, out double slopeX, out double slopeZ);
         double height = baseSample.Height + dh;
@@ -272,6 +401,11 @@ internal static partial class WheelSoil
     {
         double fraction = column.SoftFraction;
         double compression = Math.Min(delta, MaxCompression);
+        if (column.Rigid)
+        {
+            compression *= column.ObstacleCosine;
+        }
+
         double sunk = 0;
         double softPressure = 0;
         double softStress = 0;
@@ -287,7 +421,7 @@ internal static partial class WheelSoil
         double hardStress = 0;
         if (fraction < 1)
         {
-            hardPressure = p.Kappa * Math.Sqrt(compression);
+            hardPressure = column.Rigid ? p.Kappa * compression / Math.Sqrt(compression + RigidOnset) : p.Kappa * Math.Sqrt(compression);
             hardStress = p.TyreFriction * column.HardFriction * hardPressure;
         }
 
@@ -296,7 +430,14 @@ internal static partial class WheelSoil
         sums.Up += force;
         sums.Along -= force * tan;
         var normal = column.Base.Normal;
-        if (fraction > 0 && fraction < 1)
+        if (column.Rigid)
+        {
+            // Pevná prekážka má vlastný sklon vrchu, nie sklon zeme pod ňou. Sklon sa neorezáva: sila stĺpika má smer normály povrchu,
+            // a keď sa orezá iba jej bočná zložka, na strmej strane pňa už nie je kolmá na povrch a bokom pridáva kolesu energiu.
+            sums.RigidUp += force;
+            sums.Side -= force * column.ObstacleSlope;
+        }
+        else if (fraction > 0 && fraction < 1)
         {
             // Sklon zmeny výšky (koľaj) patrí iba mäkkej časti, pevná časť má sklon pôvodného povrchu.
             double hardSlope = -normal.X / normal.Y * p.Side.X - normal.Z / normal.Y * p.Side.Z;
@@ -351,9 +492,15 @@ internal static partial class WheelSoil
         double Direction,
         double ColumnArea,
         double HalfStrip,
-        double TyreFriction);
+        double TyreFriction,
+        NearObstacles Near,
+        bool HasSoil,
+        int PerSide,
+        double Spacing);
 
     // Zem a povrch v mieste jedného stĺpika: podiel mäkkej časti (0 až 1), trenie pevnej časti a vlastnosti mäkkej zeme.
+    // Rigid je stĺpik na prekážke (Height je jej vrch), ObstacleSlope sklon jej vrchu naprieč pásom a ObstacleCosine
+    // kosínus sklonu vrchu (1 na rovine), ktorým sa násobí zvislé stlačenie gumy.
     private readonly record struct Column(
         GroundSample Base,
         double Height,
@@ -363,7 +510,10 @@ internal static partial class WheelSoil
         double Compaction,
         double Kneading,
         double SlopeX,
-        double SlopeZ);
+        double SlopeZ,
+        bool Rigid = false,
+        double ObstacleSlope = 0,
+        double ObstacleCosine = 1);
 
     private struct Sums
     {
@@ -373,6 +523,7 @@ internal static partial class WheelSoil
         public double Shear;
         public double SoilShear;
         public double Area;
+        public double RigidUp;
         public int CentreColumns;
     }
 }

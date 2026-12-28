@@ -11,6 +11,9 @@ public readonly record struct TreeSpot(double X, double Z, double Radius, double
 // Blatový úsek na lesnej ceste: stred v z, dĺžka pozdĺž cesty, vlhkosť a hĺbka jamy v metroch.
 public readonly record struct MudHole(double Z, double Length, double Moisture, double Depth);
 
+// Mokraď mimo cesty: stred (x, z) a polomer v metroch. V strede je vlhkosť 0.82, k okraju klesá na vlhkosť lesnej pôdy.
+public readonly record struct Wetland(double X, double Z, double Radius);
+
 // Zmes povrchov na jednom mieste: váhy trávy, lístia, cesty a blata; zvyšok do 1 je pevný povrch (asfalt, betón).
 public readonly record struct GroundMix(double Grass, double Litter, double Road, double Mud);
 
@@ -62,6 +65,29 @@ public static class ForestArea
     private const double FlankStagger = 0.5;
     private const double FlankReach = 9;
 
+    // Vlhkosť lesa: priehlbina (priemer výšky v kružnici 6 m mínus výška na mieste po 0.25 m, orezaná na −0.3 až 1) pridá 0.16.
+    private const double HollowGain = 0.16;
+    private const double HollowRing = 6;
+    private const double HollowDepth = 0.25;
+    // Mokrade: vlhkosť v strede a podiel polomeru, od ktorého vlhkosť klesá k okoliu.
+    private const double WetlandMoisture = 0.82;
+    private const double WetlandCore = 0.25;
+    // Blato v mokradi: váha 0 pri 0.35, plná pri 0.75 súčtu váhy mokrade a šumu (vlnová dĺžka 2.7 m, amplitúda 0.30), najviac 0.95.
+    // Šum sám dá najviac 0.30, čo je pod 0.35, takže mimo mokradí (váha 0) blato nevznikne.
+    private const double WetlandMudStart = 0.35;
+    private const double WetlandMudFull = 0.75;
+    private const double WetlandMudNoise = 0.30;
+    private const double WetlandMudWave = 2.7;
+    private const double WetlandMudMax = 0.95;
+    // Tráva v blate sa zoslabí o 85 % váhy blata.
+    private const double WetlandMudGrassCut = 0.85;
+    // Pás pri ceste: do 4.9 m od osi platí dnešná vlhkosť, od 4.9 do 8.9 m sa lesná pôda plynule mení na novú.
+    private const double WetStripEnd = 4.9;
+    private const double WetStripFull = 8.9;
+    // Mokraď: hustota trávy rastie o polovicu váhy mokrade, vysoký trs o štvrtinu (vždy najviac 1).
+    private const double WetlandGrassBoost = 0.5;
+    private const double WetlandTallBoost = 0.25;
+
     public static IReadOnlyList<MudHole> MudHoles { get; } =
     [
         new MudHole(150, 10, 0.77, 0.08),
@@ -70,6 +96,21 @@ public static class ForestArea
         new MudHole(-30, 14, 0.80, 0.12),
         new MudHole(-75, 14, 0.85, 0.20),
         new MudHole(-130, 12, 0.80, 0.15),
+    ];
+
+    // Mokrade mimo cesty: 9 miest a ich polomery vybraté skúškovými jazdami zo všetkých voľných smerov po 15°; auto vyšlo
+    // z 58 z 62 jázd najviac 4 ťahmi navijaka po upustení kolies na 0.8 bar. Sú aspoň 15 m od osi cesty.
+    public static IReadOnlyList<Wetland> Wetlands { get; } =
+    [
+        new Wetland(-137, 119, 7),
+        new Wetland(-130, -87, 7),
+        new Wetland(-151, 51, 8),
+        new Wetland(-109, -152, 7),
+        new Wetland(-170, 85, 8),
+        new Wetland(-188, 85, 8),
+        new Wetland(-151, 84, 8),
+        new Wetland(-174, -76, 8),
+        new Wetland(-147, -130, 8),
     ];
 
     // Musí byť za MudHoles, lebo sa z nich stavia.
@@ -95,6 +136,7 @@ public static class ForestArea
     public static byte SurfaceAt(double x, double z) => IsMeadow(x - RoadCentre(z), z) ? TestTrack.Grass : TestTrack.Dirt;
 
     // Vlhkosť 0 až 1: cesta, lúka a lesná pôda, mokré blato v úsekoch a plynulý prechod k zemi za okrajom.
+    // Lesná pôda od 4.9 m od osi cesty pridáva priehlbiny a mokrade (ForestSoilMoisture); pás do 4.9 m a lúka sa nemenia.
     public static double MoistureAt(double x, double z)
     {
         double u = x - RoadCentre(z);
@@ -109,7 +151,7 @@ public static class ForestArea
         }
         else
         {
-            moisture = 0.32 + 0.06 * Noise(x, z, 13);
+            moisture = ForestSoilMoisture(x, z, Smoothstep(WetStripEnd, WetStripFull, Math.Abs(u)));
         }
 
         foreach (var hole in MudHoles)
@@ -122,6 +164,69 @@ public static class ForestArea
         double edge = (1 - Smoothstep(-98, -93, x)) * (1 - Smoothstep(191, 196, Math.Abs(z)));
         return 0.15 + (moisture - 0.15) * edge;
     }
+
+    // Lesná pôda: 0.32 + 0.06 · šum 13 m. Váha w (0 pri pásu cesty, 1 od 8.9 m od osi) prenesie priehlbinu a mokrade plynule;
+    // pri w = 0 vráti presne dnešnú hodnotu.
+    private static double ForestSoilMoisture(double x, double z, double w)
+    {
+        double old = 0.32 + 0.06 * Noise(x, z, 13);
+        if (w <= 0)
+        {
+            return old;
+        }
+
+        double moisture = old + HollowGain * Hollow(x, z);
+        foreach (var wetland in Wetlands)
+        {
+            moisture += (WetlandMoisture - moisture) * WetlandShare(wetland, x, z);
+        }
+
+        return old + (moisture - old) * w;
+    }
+
+    // Priehlbina: o koľko je miesto pod priemerom výšky v kružnici 6 m okolo neho, po 0.25 m, orezané na −0.3 až 1.
+    private static double Hollow(double x, double z)
+    {
+        double ring = 0;
+        for (int k = 0; k < 8; k++)
+        {
+            double angle = k * Math.PI / 4;
+            ring += ShapeHeight(x + HollowRing * Math.Cos(angle), z + HollowRing * Math.Sin(angle));
+        }
+
+        return Math.Clamp((ring / 8 - ShapeHeight(x, z)) / HollowDepth, -0.3, 1);
+    }
+
+    // Podiel jednej mokrade 0 až 1: 1 v strede, od 35 % polomeru plynule klesá k nule na polomere.
+    private static double WetlandShare(Wetland wetland, double x, double z)
+    {
+        double dx = x - wetland.X;
+        double dz = z - wetland.Z;
+        return 1 - Smoothstep(WetlandCore * wetland.Radius, wetland.Radius, Math.Sqrt(dx * dx + dz * dz));
+    }
+
+    // Váha mokrade 0 až 1 (najväčší podiel zo všetkých mokradí) pre trávu a vysoký trs. Mimo mokradí vráti 0 bez odmocniny.
+    internal static double WetlandAt(double x, double z)
+    {
+        double weight = 0;
+        foreach (var wetland in Wetlands)
+        {
+            double dx = x - wetland.X;
+            double dz = z - wetland.Z;
+            if (dx * dx + dz * dz >= wetland.Radius * wetland.Radius)
+            {
+                continue;
+            }
+
+            weight = Math.Max(weight, WetlandShare(wetland, x, z));
+        }
+
+        return weight;
+    }
+
+    // Blato v mokradi 0 až 0.95 (šum 2.7 m, pozri konštanty WetlandMud*). Volá sa z MixAt, ColourAt a GrassAt.
+    private static double WetlandMud(double x, double z) =>
+        WetlandMudMax * Smoothstep(WetlandMudStart, WetlandMudFull, WetlandAt(x, z) + WetlandMudNoise * Noise(x + 41, z - 23, WetlandMudWave));
 
     // Farba sRGB bez vlhkosti; tmavšiu a lesklejšiu mokrú zem dodá shader z mapy vlhkosti.
     // Cesta je svetlá udupaná hlina, okolo nej pás trávy, ďalej tmavá lesná pôda; blatové úseky sú tmavšie.
@@ -156,6 +261,7 @@ public static class ForestArea
             mud = Math.Max(mud, HoleWeight(hole, x, z));
         }
 
+        mud = Math.Max(mud, WetlandMud(x, z));
         return new Color(
             (float)Lerp(r, 0.27, 0.95 * mud),
             (float)Lerp(g, 0.19, 0.95 * mud),
@@ -192,6 +298,8 @@ public static class ForestArea
             mud = Math.Max(mud, HoleWeight(hole, x + shiftX, z + shiftZ));
         }
 
+        mud = Math.Max(mud, WetlandMud(x, z));
+
         double rest = 1 - mud;
         double edge = (1 - Smoothstep(-98, -93, x)) * (1 - Smoothstep(191, 196, Math.Abs(z)));
         return new GroundMix(
@@ -224,6 +332,9 @@ public static class ForestArea
         }
 
         grass *= 1 - mud;
+        // V mokradi je tráva hustejšia o polovicu váhy mokrade, najviac 1.
+        grass = Math.Min(1, grass * (1 + WetlandGrassBoost * WetlandAt(x, z)));
+        grass *= 1 - WetlandMudGrassCut * WetlandMud(x, z);
         double edge = (1 - Smoothstep(-98, -93, x)) * (1 - Smoothstep(191, 196, Math.Abs(z)));
         return Lerp(TestTrack.GrassDensity, grass, edge);
     }
@@ -241,7 +352,9 @@ public static class ForestArea
         double open = Math.Max(Math.Max(meadow, 0.6 * verge), ForestPatchOpenness * ForestPatches(x, z));
         double turf = Lerp(0.6 * verge, 1, meadow);
         double edge = (1 - Smoothstep(-98, -93, x)) * (1 - Smoothstep(191, 196, Math.Abs(z)));
-        return Compose(x, z, Lerp(1, open, edge), Lerp(1, turf, edge), Math.Abs(a - RutOffset));
+        var growth = Compose(x, z, Lerp(1, open, edge), Lerp(1, turf, edge), Math.Abs(a - RutOffset));
+        // V mokradi pribudne vysoký trs o štvrtinu váhy mokrade, najviac 1.
+        return growth with { Tall = Math.Min(1, growth.Tall + WetlandTallBoost * WetlandAt(x, z)) };
     }
 
     // Porast trávy mimo lesa (skúšobná dráha): otvorená lúka bez koľají.
@@ -294,7 +407,7 @@ public static class ForestArea
     // Škvrny hustejšej trávy na lesnej pôde: 0 mimo, 1 v strede škvrny.
     private static double ForestPatches(double x, double z) => Smoothstep(0.30, 0.70, Noise(x + 5, z - 9, 7) * 0.5 + 0.5);
 
-    private static bool IsMeadow(double u, double z) => u < MeadowEdgeU && z >= MeadowZMin && z <= MeadowZMax;
+    internal static bool IsMeadow(double u, double z) => u < MeadowEdgeU && z >= MeadowZMin && z <= MeadowZMax;
 
     // Váha lúky: okraj sa rozvlní šumom o ±0.4 m, aby nebol čiara.
     private static double MeadowWeight(double u, double x, double z)
@@ -331,7 +444,7 @@ public static class ForestArea
     }
 
     // Váha jamy: 1 v strede úseku na osi cesty, 0 mimo; vyhladzuje sa 2 m na koncoch a od |u| 1.8 do 3.2 m.
-    private static double HoleWeight(MudHole hole, double x, double z)
+    internal static double HoleWeight(MudHole hole, double x, double z)
     {
         double u = x - RoadCentre(z);
         return (1 - Smoothstep(hole.Length / 2 - 2, hole.Length / 2 + 2, Math.Abs(z - hole.Z)))
@@ -354,7 +467,7 @@ public static class ForestArea
 
     private static double Elevation(double z) => 9 * Smoothstep(180, 60, z) * (1 - Smoothstep(-20, -180, z));
 
-    private static double Smoothstep(double a, double b, double x)
+    internal static double Smoothstep(double a, double b, double x)
     {
         double t = Math.Clamp((x - a) / (b - a), 0, 1);
         return t * t * (3 - 2 * t);
@@ -372,7 +485,7 @@ public static class ForestArea
     }
 
     // Hladký šum s vlnovou dĺžkou wl (metre): bilineárna interpolácia hodnôt HashV.
-    private static double Noise(double x, double z, double wl)
+    internal static double Noise(double x, double z, double wl)
     {
         double u = x / wl;
         double v = z / wl;

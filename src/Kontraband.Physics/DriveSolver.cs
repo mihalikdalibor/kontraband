@@ -15,6 +15,9 @@ internal sealed class DriveSolver
 
     public double ClutchTorque => _clutchTorque;
 
+    // Podpísaný brzdný impulz posledného kroku v N·m·s (moment × čas); záporný brzdí koleso, ktoré sa točí vpred.
+    public double BrakeImpulse(int wheel) => _brakeImpulse[wheel];
+
     public void Step(double dt, double engineInertia, double wheelInertia, double engineTorque, double engineFriction, double clutchCapacity, ReadOnlySpan<double> gearing, ReadOnlySpan<double> tyreTorque, ReadOnlySpan<double> brakeCapacity)
     {
         double ie = engineInertia;

@@ -32,9 +32,9 @@ Režisér (používateľ) schvaľuje a testuje, Claude vyvíja. Komunikácia, do
 ## Štruktúra
 
 - `src/Kontraband.Physics/`: fyzikálne jadro bez závislostí. `Vehicle` je vstupný bod, `Step(0.001)` je jeden krok. `TyreModel` = pneumatika, `DriveSolver` = spojka, trenie motora a brzdy, `Engine`, `Transmission`, `Ground` = povrch zeme (`IGround`), `ParamSet` a `VehicleConfig` = dátový súbor a jeho kontrola.
-- Mäkká zem v jadre: `DeformableGround` = pôvodná mriežka 1 m a jemné bloky 4 × 4 m s bunkou 6,25 cm (zmena výšky, stlačenie, rozbahnenie), `SoilConfig` a `SoilState` = vlastnosti zeme podľa vlhkosti, `WheelSoil` = koleso na mäkkej zemi (stĺpiky pod kolesom; `.Deform` = odtlačok, hrabanie, valy), `Vehicle.Soft` = tlak v pneumatikách a odtlačok, `Vehicle.Body` = spodok auta na zemi, `Winch` = navijak, `DirtModel` = koľko špiny je na aute.
+- Mäkká zem v jadre: `DeformableGround` = pôvodná mriežka 1 m a jemné bloky 4 × 4 m s bunkou 6,25 cm (zmena výšky, stlačenie, rozbahnenie), `SoilConfig` a `SoilState` = vlastnosti zeme podľa vlhkosti, `WheelSoil` = koleso na mäkkej zemi (stĺpiky pod kolesom; `.Deform` = odtlačok, hrabanie, valy), `Vehicle.Soft` = tlak v pneumatikách a odtlačok, `Vehicle.Body` = spodok auta na zemi, `Winch` = navijak, `DirtModel` = koľko špiny je na aute. `Obstacles` = kmene, pne a kamene pod kolesami (`ObstacleField`, elipsoid, valec, kváder); koleso ich číta ako vrch zeme bez mäkkosti, `Undergrowth.SolidShape` je jeden opis pre jadro aj Jolt.
 - `src/Kontraband.Physics/` ďalej obsahuje `GridGround` (výšková mriežka s trením), `Controls` (postupný nábeh ovládania), `WindField` (vietor s poryvmi) a `Audio` (syntéza zvuku), všetko bez Godotu.
-- `game/`: projekt Godot, scéna sa skladá v kóde (`scripts/Main.cs`). `CarBody` = väzba jadra na Jolt, `TestTrack` = skúšobná dráha a stanice, `ChaseCamera`, `CarVisual`, `Hud`, `TelemetryPanel`, `TuningStore` a `TuningPanel` = ladenie za jazdy, `CarAudio`, `SelfTest`. Les a blato: `ForestArea` = tvar lesa, cesta, blatové jamy a miesta stromov, `TreeStand` = stromy, `TerrainView` a `shaders/` = vykreslenie zeme z jadra, `WinchControl` = ovládanie navijaka, `MudSpray` = hrudky, `SelfTest.Soil` = skúšky blata. Vzhľad: `SceneLook` = svetlo, obloha, hmla a farby z `look.json`, `GrassField` = tráva okolo kamery, `Undergrowth` = podrast, kamene a pne, `TreeSpecies` = druhy a modely stromov, `CarModel` = model auta (materiály podľa mena plochy), `CarLights` = svetlomety a zadné svetlá, `FallingLeaves` = lístie, `SelfTest.Look` = skúšky vzhľadu. Kvalita: `GraphicsQuality` = úrovne z `quality.json` a uložená voľba (F3), každý odberateľ má `ApplyQuality`. Živý les: `Wind` posiela vietor z jadra (`WindField`) do globálnych uniforiem, `shaders/wind.gdshaderinc` ich používa pre trávu, podrast, stromy a lístie (výpočet poryvu musí ostať rovnaký ako v `WindField.SpeedAt`), `FogPatches` = hmla v pásoch, `WheelBlur` = rozmazané disky.
+- `game/`: projekt Godot, scéna sa skladá v kóde (`scripts/Main.cs`). `CarBody` = väzba jadra na Jolt, `TestTrack` = skúšobná dráha a stanice, `ChaseCamera`, `CarVisual`, `Hud`, `TelemetryPanel`, `TuningStore` a `TuningPanel` = ladenie za jazdy, `CarAudio`, `SelfTest`. Les a blato: `ForestArea` = tvar lesa, cesta, blatové jamy, mokrade (`Wetlands`, miesta vybrané skúšobnými jazdami, z ktorých sa auto dá vyslobodiť) a miesta stromov, `TreeStand` = stromy, `TerrainView` a `shaders/` = vykreslenie zeme z jadra, `WinchControl` = ovládanie navijaka, `MudSpray` = hrudky, `SelfTest.Soil` = skúšky blata. Vzhľad: `SceneLook` = svetlo, obloha, hmla a farby z `look.json`, `GrassField` = tráva okolo kamery, `Undergrowth` = podrast, kamene a pne, `TreeSpecies` = druhy a modely stromov, `CarModel` = model auta (materiály podľa mena plochy), `CarLights` = svetlomety a zadné svetlá, `FallingLeaves` = lístie, `SelfTest.Look` = skúšky vzhľadu. Kvalita: `GraphicsQuality` = úrovne z `quality.json` a uložená voľba (F3), každý odberateľ má `ApplyQuality`. Živý les: `Wind` posiela vietor z jadra (`WindField`) do globálnych uniforiem, `shaders/wind.gdshaderinc` ich používa pre trávu, podrast, stromy a lístie (výpočet poryvu musí ostať rovnaký ako v `WindField.SpeedAt`), `FogPatches` = hmla v pásoch, `WheelBlur` = rozmazané disky.
 - `game/data/`: `vehicles/sedan14.json` (auto), `driver.json` (klávesnica, kamera, zvuk), `look.json` (svetlo, hmla, farby, tráva, vietor, svetlomety, špina), `quality.json` (úrovne grafiky), `surfaces.json` (trenie povrchov, mäkká zem, pevnosť stromov). Každý parameter má `label` a `source` alebo `estimate`.
 - `tests/Kontraband.Physics.Tests/`: xUnit testy, pomocník `TestCar.cs`.
 - Súradnice ako v Godote: Y hore, −Z dopredu, +X vpravo. Otočenie (heading) aj riadenie sú kladné doprava. V jadre sú `double`.
@@ -54,16 +54,34 @@ Režisér (používateľ) schvaľuje a testuje, Claude vyvíja. Komunikácia, do
 | 2026-12-27 | Po skúške etapy 2: zvuk motora tichší a s tlmičom, zadná pružina o 5 % tuhšia (15 300 N/m). Medziplyn pri radení a hmotnosť auta zatiaľ nechať (`NAPADY.md`). |
 | 2026-12-27 | Vyslobodenie z blata: opatrne uviaznuté auto dostane von nižší tlak, auto sediace na spodku iba navijak. Prvá jama na lesnej ceste je naladená na tlak, jama na stanici 10 na navijak. |
 | 2026-12-28 | Režisér poveril Claude, aby po etape 5a pokračoval samostatne podľa `PLAN.md` (počasie, kabína, častice, voda, úpravy auta, kvalita grafiky, misia). Veci na skúšku za volantom sa zapisujú do `TESTOVANIE.md`. |
+| 2026-12-28 | Mokrade v lese sú malé (polomer 7 až 8 m) a iba na miestach, z ktorých sa auto v skúšobných jazdách väčšinou vyslobodí. Postup je najprv nižší tlak, potom navijak; jeho dosah ostáva 5 m. |
 | 2026-12-28 | Model auta nie je v repozitári (`game/assets/car/` je v `.gitignore`), bez neho má hra pôvodné jednoduché auto. |
 
 ## Stav etáp
 
 1. Fyzikálne jadro: hotové (2026-12-27)
 2. Auto v Godote: hotové (2026-12-27), režisér ho vyskúšal
-3. Mäkký terén: hotové (2026-12-27), čaká na skúšku režiséra za volantom (test 10)
+3. Mäkký terén: hotové (2026-12-27); podvozok a jazda mimo trate (časť 3 v `PLAN.md`) hotové 2026-12-28; čaká na skúšku režiséra za volantom (test 10)
 4. Počasie: –
 5. Prostredie: vzhľad lesa (časť 5a) a voľba kvality grafiky s vetrom (časť 2 v `PLAN.md`) hotové 2026-12-28, čakajú na skúšku režiséra; mapa 1 × 1 km a potok sú v `PLAN.md`
 6. Prvá misia: –
+
+### Namerané výsledky časti 3 (podvozok a jazda mimo trate)
+
+| Skúška | Požiadavka | Výsledok |
+|---|---|---|
+| Hrboľ 10 cm / 1 m pri 50 / 30 km/h | najviac 3,2 / 2,5 g | 2,76 / 2,14 g (predtým 4,9 / 3,7) |
+| Predklon pri brzdení zo 60 km/h | 2,2 až 2,8° | 2,40° (predtým 3,58°) |
+| Kmeň 15 cm pri 5 km/h, asfalt / hlina | zdvih náboja aspoň 9 cm | 9,2 / 10,4 cm |
+| Kmeň 35 cm, plný plyn 5 s z miesta | posun do 0,5 m | 0,21 / 0,25 m |
+| Šmyk bokom do pňa bez trenia | energia rastie najviac o 2 % | 0,59 % |
+| Vrch vecí v jadre a v Jolte | rozdiel do 20 mm | 5,3 mm (všetkých 33 kameňov, 10 pňov a kmeňov) |
+| Les s vlhkosťou nad 0,70 / pod 0,45 | aspoň 1,2 % / 50 % | 1,4 % / 92,5 % |
+| Vyslobodenie z 9 mokradí (0,8 bar a navijak), smery po 15° | najviac 4 ťahy | 58 zo 62 jázd |
+| Fyzika na krok sveta, bez okna / v okne | 1 ms | 0,27 / 0,62 ms, v blate 0,31 / 0,74 ms |
+| Snímky za sekundu za jazdy, stredná, stanica 8, karta do 70 °C | najviac o 3 % menej než predtým | najmenej 63 (predtým 64) |
+| To isté hneď po 9 minútach plného výkonu, karta 84 °C, stanica 8 / 9 / 10 | 60 | 53 / 65 / 66 |
+| Automatická skúška hry | všetky | 153 zo 153 |
 
 ### Namerané výsledky časti 2 (kvalita grafiky)
 

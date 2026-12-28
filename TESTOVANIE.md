@@ -7,7 +7,7 @@ Hra sa spúšťa príkazom `./spusti.sh`, klávesy ukáže `H`.
 ## Etapa 3: mäkký terén
 
 - [ ] **Zahrabanie:** `0` (blatová jama), plný plyn, kým auto nesadne na spodok. Všímaj si, či sa zakopáva uveriteľne rýchlo.
-- [ ] **Vyslobodenie navijakom:** klikni na strom do 5 m a drž `N`.
+- [ ] **Vyslobodenie navijakom:** klikni na strom do 5 m. Navijak začne navíjať sám, `N` ho zastaví a znova spustí, `X` odhákne.
 - [ ] **Vyslobodenie tlakom:** `8` (lesná cesta), prvá jama, upusti kolesá klávesom `V` a cúvaj.
 - [ ] **Pocit:** nepôsobí auto arkádovo alebo neprirodzene ťažko?
 
@@ -28,3 +28,12 @@ Hra sa spúšťa príkazom `./spusti.sh`, klávesy ukáže `H`.
 - [ ] **Hmla v pásoch:** `8` na vysokej alebo ultra kvalite. Má dodať hĺbku, nie zakryť cestu. Hustota je v `F2`, skupina „hmla".
 - [ ] **Kolesá:** `1` (rovinka), nad 50 km/h sa pozri na auto zboku. Disky majú byť rozmazané, nie blikať.
 - [ ] **Celá obrazovka:** `F11`, texty majú ostať dosť veľké a obraz plynulý.
+
+## Časť 3: podvozok a jazda mimo trate
+
+- [ ] **Hrbole a pruženie:** `8` (lesná cesta), prejdi ju raz pomaly a raz rýchlo. Rázy majú byť mäkšie než doteraz, auto sa po hrbole nemá dlho hojdať.
+- [ ] **Brzdenie:** `1` (rovinka), zo 60 km/h prudko zabrzdi. Predok má klesnúť menej než predtým. Ak sa ti zdá auto priveľmi rovné, napíš to.
+- [ ] **Peň, kmeň a kameň:** `0` (blatová jama), odboč vpravo medzi stromy. Asi 14 m od cesty je nízky peň, ležiaci kmeň a väčší kameň. Cez peň a kmeň má koleso pomaly vyliezť. Kameň je vyšší než spodok nárazníka, auto sa oň zastaví.
+- [ ] **Mokraď mimo cesty:** `0`, cúvni asi 8 m a zamier šikmo vľavo dopredu medzi stromy. Asi 28 m od cesty je blato s mlákami. Vojdi doň pomaly a uviazni. Všímaj si, či ho spoznáš včas.
+- [ ] **Vyslobodenie z mokrade:** zastav, drž `V` (tlak na 0,8 bar), potom klikni na strom do 5 m (navijak začne navíjať sám) a pomáhaj plynom. Pri vjazde z cesty stačil v skúške jeden ťah. Občas sa auto dostane medzi stromy, odkiaľ navijak nepomôže; vtedy `R`. Napíš, či je to dosť ťažké, alebo už otravné. Mokradí je v lese deväť.
+- [ ] **Hrubý kmeň:** najhrubšie kmene (36 až 40 cm) ležia hlbšie v lese. Pri plnom plyne proti takému kmeňu môže predok poskakovať. Posúď, či to pôsobí prirodzene.

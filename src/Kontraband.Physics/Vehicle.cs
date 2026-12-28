@@ -93,6 +93,8 @@ public sealed partial class Vehicle
     private readonly double[] _tyreTorque = new double[WheelCount];
     private readonly double[] _effectiveRadius = new double[WheelCount];
     private readonly double[] _brakeCapacity = new double[WheelCount];
+    // Časť kapacity od nožnej a ručnej brzdy (bez valenia a straty prevodu); podiel na celej kapacite nesie protiklopnú silu.
+    private readonly double[] _brakeFriction = new double[WheelCount];
     private readonly double[] _gearing = new double[WheelCount];
 
     // Telemetria posledného kroku.
@@ -100,6 +102,8 @@ public sealed partial class Vehicle
     private readonly double[] _longitudinalForce = new double[WheelCount];
     private readonly double[] _lateralForce = new double[WheelCount];
     private readonly double[] _slipRatio = new double[WheelCount];
+    // Pozdĺžny smer pneumatiky v rovine styku z posledného kroku (pre skúšky).
+    private readonly Vec3[] _tyreAxis = new Vec3[WheelCount];
     private readonly double[] _saturation = new double[WheelCount];
     // Sklz pre ABS: pri brzdení záporný aj pri jazde vzad.
     private readonly double[] _brakeSlip = new double[WheelCount];
@@ -230,7 +234,7 @@ public sealed partial class Vehicle
         for (int i = 0; i < WheelCount; i++)
         {
             StepWheel(i, input.Steer, dt);
-            ApplySpring(i);
+            ApplySpring(i, dt);
         }
 
         BodyContacts(dt);
@@ -311,6 +315,9 @@ public sealed partial class Vehicle
             _soilResistance[index],
             _soilSlipSpeed[index]);
     }
+
+    // Sila pruženia kolesa z posledného kroku (kladná tlačí karosériu hore); pre skúšky.
+    internal double SpringForce(int index) => _springForce[index];
 
     public WheelPose GetWheelPose(int index)
     {
@@ -398,11 +405,22 @@ public sealed partial class Vehicle
 
         var hub = _position + r;
         double delta = SteerAngle(i, steer);
-        // Mäkká zem kdekoľvek pod odtlačkom kolesa znamená model stĺpikov, aby sila na hranici povrchov nepreskočila.
-        if (_soft is not null && FindSoftPoint(hub, delta, out var softPoint))
+        if (_soft is not null)
         {
-            StepWheelSoft(i, delta, dt, r, hub, softPoint);
-            return;
+            CollectObstacles(i, hub);
+            // Mäkká zem kdekoľvek pod odtlačkom kolesa znamená model stĺpikov, aby sila na hranici povrchov nepreskočila.
+            if (FindSoftPoint(hub, delta, out var softPoint))
+            {
+                StepWheelSoft(i, delta, dt, r, hub, softPoint);
+                return;
+            }
+
+            // Prekážka pri kolese na pevnom povrchu: model stĺpikov bez zeme, aby sila pri nábehu na prekážku nepreskočila.
+            if (_obstacleCount[i] > 0)
+            {
+                StepWheelSoft(i, delta, dt, r, hub, hub, false);
+                return;
+            }
         }
 
         LeaveSoftGround(i);
@@ -457,6 +475,7 @@ public sealed partial class Vehicle
         _tyreTorque[i] = -tyre.Fx * re;
         _effectiveRadius[i] = re;
 
+        _tyreAxis[i] = f;
         _normalForce[i] = fz;
         _longitudinalForce[i] = tyre.Fx;
         _lateralForce[i] = tyre.Fy;
@@ -493,7 +512,7 @@ public sealed partial class Vehicle
         return normal.Cross(axis).Normalized();
     }
 
-    private void ApplySpring(int i)
+    private void ApplySpring(int i, double dt)
     {
         var c = _config;
         bool front = i < 2;
@@ -507,18 +526,46 @@ public sealed partial class Vehicle
 
         double force = _springPreload[i] + spring * s + damper * rate + antiRoll * (s - _travel[i ^ 1]);
         // Doraz tlmí, ale nikdy nepotiahne späť: príspevok je na hornom dorazu aspoň 0, na dolnom najviac 0.
+        // Tlmenie dorazu nabieha od prvých milimetrov stlačenia, inak by náraz na hrboľ dal ostrú špičku zrýchlenia.
         if (s > c.SuspTravelBump)
         {
-            force += Math.Max(0, c.SuspStopStiffness * (s - c.SuspTravelBump) + c.SuspStopDamping * rate);
+            double depth = s - c.SuspTravelBump;
+            // Pri návrate z dorazu (rýchlosť nadol) sa tlmenie nenábieha, ale je vyššie: gumový doraz stráca energiu pri uvoľnení.
+            double share = rate > 0 ? StopDampingShare(depth, c) : c.SuspStopReboundRatio;
+            force += Math.Max(0, c.SuspStopStiffness * depth + c.SuspStopDamping * rate * share);
         }
         else if (s < -c.SuspTravelRebound)
         {
-            force += Math.Min(0, c.SuspStopStiffness * (s + c.SuspTravelRebound) + c.SuspStopDamping * rate);
+            double depth = -c.SuspTravelRebound - s;
+            double share = rate < 0 ? StopDampingShare(depth, c) : c.SuspStopReboundRatio;
+            force += Math.Min(0, c.SuspStopStiffness * (s + c.SuspTravelRebound) + c.SuspStopDamping * rate * share);
         }
+
+        // Protiklopná geometria: brzdná sila kolesa sa cez závesy prenesie na karosériu. Pri brzdení vpred ťahá predok hore a zadok dole.
+        double brakeForce = BrakeForce(i, dt);
+        force += front ? -brakeForce * c.SuspAntiDiveFront : brakeForce * c.SuspAntiLiftRear;
 
         _springForce[i] = force;
         _bodyForceUp += force;
         _bodyTorque += _hubOffset[i].Cross(_up * force);
+    }
+
+    // Nábeh tlmenia dorazu: 0 až 1 podľa hĺbky stlačenia dorazu; nulový nábeh znamená plné tlmenie hneď.
+    private static double StopDampingShare(double depth, VehicleConfig c) =>
+        c.SuspStopDampingRamp > 0 ? Math.Min(1, depth / c.SuspStopDampingRamp) : 1;
+
+    // Pozdĺžna brzdná sila kolesa, záporná pri brzdení vpred. Impulz brzdy je z predošlého kroku, rovnako aj kapacita, ktorej podiel počítame.
+    private double BrakeForce(int i, double dt)
+    {
+        double capacity = _brakeCapacity[i];
+        double radius = _effectiveRadius[i];
+        if (capacity <= 0 || radius <= 0)
+        {
+            return 0;
+        }
+
+        // Impulz nesie aj valenie a stratu prevodu; na protiklopnú silu sa zarátava iba podiel trenia brzdy.
+        return _brakeFriction[i] / capacity * _drive.BrakeImpulse(i) / dt / radius;
     }
 
     private void ComputeBodyAcceleration()
@@ -586,7 +633,8 @@ public sealed partial class Vehicle
         {
             // ABS mení iba nožnú brzdu; ručná brzda a valenie zostávajú.
             double foot = (i < 2 ? front : rearFoot) * _footBrakeScale[i];
-            _brakeCapacity[i] = foot + (i < 2 ? 0 : handbrake) + rolling * _normalForce[i] * _effectiveRadius[i];
+            _brakeFriction[i] = foot + (i < 2 ? 0 : handbrake);
+            _brakeCapacity[i] = _brakeFriction[i] + rolling * _normalForce[i] * _effectiveRadius[i];
         }
     }
 

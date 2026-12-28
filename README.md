@@ -4,7 +4,7 @@ Offroad simulátor zo slovensko-ukrajinského pohraničia. Je rok 2005, večer p
 
 Jadrom hry je boj s terénom: koľaje, blato, sneh, zahrabanie a vyslobodenie navijakom. Trasu si hľadáš podľa papierovej mapy a kompasu.
 
-**Stav:** hotové je fyzikálne jadro, auto, mäkký terén, vzhľad lesa a voľba kvality grafiky. Auto jazdí po lesnej ceste s mäkkou zemou: zabára sa, vyrýva koľaje, špiní sa, dá sa zakopať a vytiahnuť navijakom alebo nižším tlakom v pneumatikách. Nasleduje podvozok a jazda mimo trate, počasie, kabína a voda, celý postup je v [pláne](PLAN.md).
+**Stav:** hotové je fyzikálne jadro, auto, mäkký terén, vzhľad lesa, voľba kvality grafiky a jazda mimo cesty. Auto jazdí po lesnej ceste aj medzi stromami: zabára sa, vyrýva koľaje, špiní sa, prechádza cez kmene, pne a kamene, dá sa zakopať v blate aj v lesnej mokradi a vytiahnuť navijakom alebo nižším tlakom v pneumatikách. Nasleduje počasie, kabína a voda, celý postup je v [pláne](PLAN.md).
 
 ## Technológia
 
@@ -34,7 +34,7 @@ Pri prvom spustení sa importujú modely a textúry, preto trvá dlhšie. Model 
 | 8, 9, 0 | lesná cesta, mokrá lúka, blatová jama |
 | R | návrat na posledné stanovište |
 | V / F (podržať) | upustiť / dofúkať pneumatiky, iba v stoji |
-| Ľavé tlačidlo myši na strom | pripne navijak, strom musí byť do 5 m od háku |
+| Ľavé tlačidlo myši na strom | pripne navijak a začne navíjať, strom musí byť do 5 m od háku |
 | N / X | navíjanie zapne a zastaví / odhákne navijak |
 | F5 | zarovná terén a postaví zvalené stromy |
 | C | kamera za autom / z kapoty, pravé tlačidlo myši otáča pohľad |

@@ -430,9 +430,8 @@ public sealed class SoilReviewTests
 
         var config = TestCar.Load();
         var soil = Config().StateFor(2, 0.5, config.TyreWidth);
-        // Statická váha na koleso (980 + 75 kg)·9.81/4 N, odhad podpory kolesa.
-        const double support = 2585;
-        var shape = new WheelShape(config.TyreRadius, config.TyreWidth, support, config.TyreVerticalStiffness);
+        // Podpora je dĺžka (náboj nad dnom pneumatiky, ako Vehicle.Soft), nie sila; pri stojacom kolese je to polomer.
+        var shape = new WheelShape(config.TyreRadius, config.TyreWidth, config.TyreRadius, config.TyreVerticalStiffness);
 
         double removed = 0, pushed = 0;
         for (int call = 0; call < 200; call++)

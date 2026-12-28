@@ -13,3 +13,4 @@ Neimplementovať, kým nepríde ich etapa alebo ich režisér neschváli.
 - **Bahno na aute a na skle:** hrudky dnes iba dopadnú na zem.
 - Padnuté stromy ako prekážky pre kolesá a karosériu (dnes sa im po páde vypne kolízia).
 - **Vodný klin na mokrej ceste.** Nad asi 94 km/h pri hlbšej vode na asfalte pneumatika stratí kontakt. V teréne nenastane, zmysel má až pri dlhšej ceste s asfaltom.
+- Skutočný obraz v spätnom zrkadle v pohľade vodiča (druhá kamera, drahé v lese); model nemá zrkadlo ako samostatnú časť.

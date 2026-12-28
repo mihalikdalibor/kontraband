@@ -10,7 +10,7 @@ namespace Kontraband.Game;
 // Rozmiestnenie je z pevného hashu (žiadna náhoda): po blokoch 10 × 10 m sa pre každý druh vyberie podľa hustoty niekoľko
 // miest, ktoré sa ešte skontrolujú (les alebo lúka, vzdialenosť od cesty a stromov, blato). Veci sa zoskupia do buniek 16 × 16 m
 // a sietí; každá skupina je jeden MultiMeshInstance3D, ktorý sa kreslí iba do svojho dosahu. Pevné veci (veľké kamene,
-// pne, kmene) majú aj teleso na kolíziu ako stromy. V --headless sa vytvoria iba tie telesá.
+// pne, kmene) majú aj teleso na kolíziu ako stromy a prekážku pre kolesá v jadre (Vehicle.Obstacles). V --headless sa vytvoria iba tie telesá.
 public partial class Undergrowth : Node3D
 {
     private const double CellSize = 16;
@@ -124,6 +124,7 @@ public partial class Undergrowth : Node3D
     private readonly Dictionary<(Kind Kind, int Variant), Mesh> _meshes = new();
     private readonly Dictionary<Kind, Material> _materials = new();
     private readonly List<Placement> _placements = new();
+    private readonly List<SolidShape> _solids = new();
     private Shader? _foliage;
     private TreeModels? _treeModels;
     // Uzly skupín s dosahom kreslenia a ich základný dosah z druhu; ApplyQuality ho násobí PlantRange.
@@ -169,6 +170,14 @@ public partial class Undergrowth : Node3D
             return origins;
         }
     }
+
+    // Opis pevnej veci, z ktorého sa odvodí tvar v Jolte aj v jadre. Frame je ortonormálna báza tvaru (stĺpce sú jeho osi X, Y, Z vo svete),
+    // Half polovičné rozmery v týchto osiach: Ellipsoid elipsoid s tromi polosami (X, Y, Z; guľa, ak sú rovnaké), Box kváder, Stump zvislý
+    // valec (polomer, polovica výšky, polomer, os Y), Log ležiaci valec (polovica dĺžky, polomer, polomer, os X). Stone je kameň, inak drevo.
+    internal readonly record struct SolidShape(ObstacleShape Shape, bool Stone, Vector3 Centre, Basis Frame, Vector3 Half);
+
+    // Opisy pevných vecí v poradí rozmiestnenia, rovnaké v hre aj v --headless.
+    internal IReadOnlyList<SolidShape> Solids => _solids;
 
     // Jedno rozmiestnené miesto: druh, sieť, poloha a natočenie (mierka je v báze), veľkosť siete a jej obal na výpočet obalu skupiny.
     private readonly record struct Placement(Kind Kind, int Variant, Transform3D Transform, Aabb Box);
@@ -541,8 +550,9 @@ public partial class Undergrowth : Node3D
         }
     }
 
-    // Pevná vec je teleso na vrstve stromov: auto na ňu naráža, lúč kamery ju ignoruje. Tvar: kameň guľa alebo kváder
-    // podľa pomeru strán obalu, peň valec, kmeň kváder.
+    // Pevná vec je teleso na vrstve stromov: auto na ňu naráža, lúč kamery ju ignoruje. Každá vec má jeden opis (SolidShape),
+    // z ktorého sa odvodí tvar v Jolte (teleso) aj v jadre (Obstacle, po ňom chodia kolesá), takže sa nemôžu rozísť.
+    // Tvar: kameň elipsoid, peň valec, ležiaci kmeň valec, inak kváder.
     private void BuildCollisions()
     {
         foreach (var placement in _placements)
@@ -552,38 +562,184 @@ public partial class Undergrowth : Node3D
                 continue;
             }
 
-            var transform = placement.Transform;
-            float scale = transform.Basis.Scale.X;
-            var size = placement.Box.Size * scale;
-            Shape3D shape;
-            switch (placement.Kind)
-            {
-                case Kind.Boulder:
-                    float longest = Math.Max(size.X, Math.Max(size.Y, size.Z));
-                    float shortest = Math.Min(size.X, Math.Min(size.Y, size.Z));
-                    shape = longest < 1.4f * shortest
-                        ? new SphereShape3D { Radius = 0.5f * (size.X + size.Y + size.Z) / 3 }
-                        : new BoxShape3D { Size = size };
-                    break;
-                case Kind.Stump:
-                    // Obálka zahŕňa korene, samotný peň je užší.
-                    shape = new CylinderShape3D { Radius = 0.5f * 0.7f * (size.X + size.Z) / 2, Height = size.Y };
-                    break;
-                default:
-                    shape = new BoxShape3D { Size = size };
-                    break;
-            }
-
-            var body = new StaticBody3D
-            {
-                Position = transform * placement.Box.GetCenter(),
-                Basis = transform.Basis.Orthonormalized(),
-                CollisionLayer = SolidLayer,
-                CollisionMask = 0,
-            };
-            body.AddChild(new CollisionShape3D { Shape = shape });
-            AddChild(body);
+            var solid = Describe(placement);
+            _solids.Add(solid);
+            AddChild(CreateBody(solid));
             SolidCount++;
         }
+    }
+
+    // Kameň je elipsoid vpísaný do obalu siete: vodorovné polosi sú BoulderFit-násobok polovice obalu, zvislá je celá polovica výšky.
+    // Dôvod: obal je kváder, ale viditeľný kameň je okrúhly a nižší. Merané na všetkých 13 sieťach kameňov (odchýlka od viditeľného vrchu
+    // siete, stredná kvadratická): kváder sa líši o 54 až 81 % výšky kameňa, elipsoid s týmto pomerom o 23 až 36 %. Kváder tvoril neviditeľný
+    // múr, o ktorý sa auto rázne zastavilo skôr, než sa ho kolesá dotkli.
+    private const float BoulderFit = 0.9f;
+
+    // Opis pevnej veci z jej rozmiestnenia: stred obalu, jeho báza a rozmery po mierke.
+    private static SolidShape Describe(Placement placement)
+    {
+        var transform = placement.Transform;
+        float scale = transform.Basis.Scale.X;
+        var size = placement.Box.Size * scale;
+        var centre = transform * placement.Box.GetCenter();
+        var frame = transform.Basis.Orthonormalized();
+        switch (placement.Kind)
+        {
+            case Kind.Boulder:
+                return new SolidShape(ObstacleShape.Ellipsoid, true, centre, frame,
+                    new Vector3(BoulderFit * size.X * 0.5f, size.Y * 0.5f, BoulderFit * size.Z * 0.5f));
+            case Kind.Stump:
+                // Obálka zahŕňa korene, samotný peň je užší.
+                float stumpRadius = 0.5f * 0.7f * (size.X + size.Z) / 2;
+                return new SolidShape(ObstacleShape.Stump, false, centre, frame, new Vector3(stumpRadius, size.Y * 0.5f, stumpRadius));
+            default:
+                return DescribeTrunk(centre, frame, size);
+        }
+    }
+
+    // Ležiaci kmeň je valec, ak je najdlhší rozmer obalu aspoň 3-krát väčší než oba ostatné a tie sa líšia najviac 1,4-krát:
+    // os valca je najdlhší rozmer (v jadre miestna X, preto sa osi bázy otočia cyklicky), polomer je štvrtina súčtu dvoch kratších.
+    private static SolidShape DescribeTrunk(Vector3 centre, Basis frame, Vector3 size)
+    {
+        int axis = size.X >= size.Y && size.X >= size.Z ? 0 : size.Y >= size.Z ? 1 : 2;
+        float length = size[axis];
+        float first = size[(axis + 1) % 3];
+        float second = size[(axis + 2) % 3];
+        if (length >= 3 * Math.Max(first, second) && Math.Max(first, second) <= 1.4f * Math.Min(first, second))
+        {
+            float radius = (first + second) / 4;
+            var axes = new Basis(AxisOf(frame, axis), AxisOf(frame, (axis + 1) % 3), AxisOf(frame, (axis + 2) % 3));
+            return new SolidShape(ObstacleShape.Log, false, centre, axes, new Vector3(length * 0.5f, radius, radius));
+        }
+
+        return new SolidShape(ObstacleShape.Box, false, centre, frame, size * 0.5f);
+    }
+
+    private static Vector3 AxisOf(Basis basis, int axis) => axis switch
+    {
+        0 => basis.Column0,
+        1 => basis.Column1,
+        _ => basis.Column2,
+    };
+
+    // Body jednotkovej gule pre elipsoid v Jolte: dvakrát rozdelený dvadsaťsten (12 → 42 → 162 bodov), postavený tak, že bod (0, 1, 0)
+    // je medzi nimi, takže vrch elipsoidu je presný. Počíta sa raz.
+    private const int EllipsoidSubdivisions = 2;
+    private static readonly Vector3[] EllipsoidPoints = BuildEllipsoidPoints();
+
+    private static Vector3[] BuildEllipsoidPoints()
+    {
+        float golden = (1 + MathF.Sqrt(5)) / 2;
+        var points = new List<Vector3>
+        {
+            new(-1, golden, 0), new(1, golden, 0), new(-1, -golden, 0), new(1, -golden, 0),
+            new(0, -1, golden), new(0, 1, golden), new(0, -1, -golden), new(0, 1, -golden),
+            new(golden, 0, -1), new(golden, 0, 1), new(-golden, 0, -1), new(-golden, 0, 1),
+        };
+        for (int i = 0; i < points.Count; i++)
+        {
+            points[i] = points[i].Normalized();
+        }
+
+        var faces = new List<(int A, int B, int C)>
+        {
+            (0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8),
+            (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1),
+        };
+        for (int level = 0; level < EllipsoidSubdivisions; level++)
+        {
+            var middles = new Dictionary<(int, int), int>();
+            int Middle(int a, int b)
+            {
+                var key = a < b ? (a, b) : (b, a);
+                if (!middles.TryGetValue(key, out int index))
+                {
+                    index = points.Count;
+                    points.Add(((points[a] + points[b]) * 0.5f).Normalized());
+                    middles[key] = index;
+                }
+
+                return index;
+            }
+
+            var next = new List<(int A, int B, int C)>(faces.Count * 4);
+            foreach (var (a, b, c) in faces)
+            {
+                int ab = Middle(a, b);
+                int bc = Middle(b, c);
+                int ca = Middle(c, a);
+                next.Add((a, ab, ca));
+                next.Add((b, bc, ab));
+                next.Add((c, ca, bc));
+                next.Add((ab, bc, ca));
+            }
+
+            faces = next;
+        }
+
+        return points.ToArray();
+    }
+
+    // Teleso v Jolte z opisu veci. Valec v Jolte má os Y, kmeň v jadre os X, preto sa jeho tvar otočí o −90° okolo Z.
+    internal static StaticBody3D CreateBody(SolidShape solid)
+    {
+        var node = new CollisionShape3D();
+        switch (solid.Shape)
+        {
+            case ObstacleShape.Ellipsoid:
+                // Jolt nemá elipsoid: obal je konvexný mnohosten z bodov jednotkovej gule (EllipsoidPoints) roztiahnutých na polosi.
+                var points = new Vector3[EllipsoidPoints.Length];
+                for (int i = 0; i < points.Length; i++)
+                {
+                    points[i] = EllipsoidPoints[i] * solid.Half;
+                }
+
+                node.Shape = new ConvexPolygonShape3D { Points = points };
+                break;
+            case ObstacleShape.Box:
+                node.Shape = new BoxShape3D { Size = solid.Half * 2 };
+                break;
+            case ObstacleShape.Stump:
+                node.Shape = new CylinderShape3D { Radius = solid.Half.X, Height = solid.Half.Y * 2 };
+                break;
+            default:
+                node.Shape = new CylinderShape3D { Radius = solid.Half.Y, Height = solid.Half.X * 2 };
+                node.Basis = new Basis(Vector3.Back, -Mathf.Pi / 2);
+                break;
+        }
+
+        var body = new StaticBody3D
+        {
+            Position = solid.Centre,
+            Basis = solid.Frame,
+            CollisionLayer = SolidLayer,
+            CollisionMask = 0,
+        };
+        body.AddChild(node);
+        return body;
+    }
+
+    // Prekážka pre jadro z opisu veci; drevo (pne, kmene) a kameň majú rôzne trenie.
+    internal static Obstacle ToObstacle(SolidShape solid, double wood, double stone) =>
+        new(solid.Shape, GodotConvert.ToCore(solid.Centre), GodotConvert.ToCore(solid.Half), GodotConvert.ToCore(solid.Frame.GetRotationQuaternion()), solid.Stone ? stone : wood);
+
+    // Pole prekážok jadra zo všetkých pevných vecí a vecí navyše (skúška); pole je nemenné, takže zmena trenia ho staví nanovo.
+    internal ObstacleField BuildField(double wood, double stone, IReadOnlyList<SolidShape>? extra = null)
+    {
+        var obstacles = new List<Obstacle>(_solids.Count + (extra?.Count ?? 0));
+        foreach (var solid in _solids)
+        {
+            obstacles.Add(ToObstacle(solid, wood, stone));
+        }
+
+        if (extra is not null)
+        {
+            foreach (var solid in extra)
+            {
+                obstacles.Add(ToObstacle(solid, wood, stone));
+            }
+        }
+
+        return new ObstacleField(obstacles);
     }
 }

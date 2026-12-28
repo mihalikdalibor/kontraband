@@ -44,6 +44,10 @@ public sealed class VehicleConfig
     public double SuspTravelRebound { get; }
     public double SuspStopStiffness { get; }
     public double SuspStopDamping { get; }
+    public double SuspStopDampingRamp { get; }
+    public double SuspAntiDiveFront { get; }
+    public double SuspAntiLiftRear { get; }
+    public double SuspStopReboundRatio { get; }
 
     public double TyreRadius { get; }
     public double TyreWidth { get; }
@@ -165,6 +169,10 @@ public sealed class VehicleConfig
         SuspTravelRebound = p["susp.travelRebound"];
         SuspStopStiffness = p["susp.stopStiffness"];
         SuspStopDamping = p["susp.stopDamping"];
+        SuspStopDampingRamp = p["susp.stopDampingRamp"];
+        SuspAntiDiveFront = p["susp.antiDiveFront"];
+        SuspAntiLiftRear = p["susp.antiLiftRear"];
+        SuspStopReboundRatio = p["susp.stopReboundRatio"];
 
         TyreRadius = p["tyre.radius"];
         TyreWidth = p["tyre.width"];
@@ -351,6 +359,10 @@ public sealed class VehicleConfig
         NotNegative(SuspReboundFront, "susp.reboundFront");
         NotNegative(SuspReboundRear, "susp.reboundRear");
         NotNegative(SuspStopDamping, "susp.stopDamping");
+        NotNegative(SuspStopDampingRamp, "susp.stopDampingRamp");
+        NotNegative(SuspAntiDiveFront, "susp.antiDiveFront");
+        NotNegative(SuspAntiLiftRear, "susp.antiLiftRear");
+        NotNegative(SuspStopReboundRatio, "susp.stopReboundRatio");
         NotNegative(SuspAntiRollFront, "susp.antiRollFront");
         NotNegative(SuspAntiRollRear, "susp.antiRollRear");
         NotNegative(ClutchMaxTorque, "clutch.maxTorque");
@@ -387,9 +399,17 @@ public sealed class VehicleConfig
     // Tlmenie a tuhosť pri kroku 2 ms nesmú v jednom kroku prekročiť neodpruženú hmotnosť.
     private void ValidateAxleStability(string bumpKey, string reboundKey, double bump, double rebound, double spring, double antiRoll, double unsprung)
     {
-        double damping = Math.Max(bump, rebound) + SuspStopDamping + TyreVerticalDamping;
-        if (damping * MaxStep / unsprung > 1)
+        // Tlmenie dorazu pri návrate môže byť násobne väčšie, preto sa kontroluje najväčšia hodnota.
+        double axleDamping = Math.Max(bump, rebound) + TyreVerticalDamping;
+        double stopDamping = SuspStopDamping * Math.Max(1, SuspStopReboundRatio);
+        if ((axleDamping + stopDamping) * MaxStep / unsprung > 1)
         {
+            // Keď nápravu prevráti až doraz, chyba je v ňom a nie v tlmiči.
+            if (axleDamping * MaxStep / unsprung <= 1)
+            {
+                throw Invalid("susp.stopDamping", "tlmenie dorazu krát susp.stopReboundRatio je pri kroku 2 ms nestabilné pre neodpruženú hmotnosť tejto nápravy");
+            }
+
             throw Invalid(bump >= rebound ? bumpKey : reboundKey, "tlmenie nápravy je pri kroku 2 ms nestabilné");
         }
 

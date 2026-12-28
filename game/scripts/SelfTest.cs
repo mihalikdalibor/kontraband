@@ -114,7 +114,12 @@ public partial class SelfTest : Node
         yield return PanelsUpdate();
         yield return PanelInput();
         yield return PanelSave();
+        TuningGroupTitles();
         yield return ForestAndMud();
+        WetlandSpread();
+        UnchangedMoisture();
+        WetlandDry();
+        yield return WetlandEscapes();
         LookParams();
         OldLookSave();
         FogTuning();
@@ -126,6 +131,7 @@ public partial class SelfTest : Node
         UndergrowthClearance();
         GrassInTracks();
         TreesBesideRoad();
+        yield return ObstaclesInGame();
         yield return Totals();
     }
 
@@ -721,22 +727,25 @@ public partial class SelfTest : Node
         Check(!Godot.FileAccess.FileExists(store.SavePath!), "Ladenie: testovací súbor zmazaný", store.SavePath!);
     }
 
-    // Celý súbor sa načíta naraz: nezavesená hmotnosť 12 kg platí len s tlmením 3000, takže po jednej hodnote by sa odmietla.
+    // Celý súbor sa načíta naraz: nezavesená hmotnosť 12 kg platí len s tlmením 1500, takže po jednej hodnote by sa odmietla.
+    // Tlmenie dorazu sa pri overovaní počíta × susp.stopReboundRatio (2), preto 1500 zodpovedá pôvodným 3000 × 1.
     private void TuningLoadWhole()
     {
         var store = Tuning;
         var damping = store.Find(SedanSection, "susp.stopDamping");
         var unsprung = store.Find(SedanSection, "wheel.unsprungFront");
-        bool set = store.Set(SedanSection, "susp.stopDamping", 3000) is null
+        // Predpoklad: 12 kg s pôvodným tlmením sa odmietne a hodnota ostane; inak by test prešiel z iného dôvodu.
+        bool premiseHolds = store.Set(SedanSection, "wheel.unsprungFront", 12) is not null && unsprung.Value == unsprung.Original;
+        bool set = store.Set(SedanSection, "susp.stopDamping", 1500) is null
             && store.Set(SedanSection, "wheel.unsprungFront", 12) is null;
         bool saved = store.Save();
         // Najprv nezavesená hmotnosť, potom tlmenie, aby ani návrat na pôvodné hodnoty nebol odmietnutý.
         store.Set(SedanSection, "wheel.unsprungFront", unsprung.Original);
         store.Set(SedanSection, "susp.stopDamping", damping.Original);
         bool loaded = store.Load();
-        Check(set && saved && loaded && damping.Value == 3000 && unsprung.Value == 12 && store.Status.EndsWith("preskočené: 0."),
+        Check(premiseHolds && set && saved && loaded && damping.Value == 1500 && unsprung.Value == 12 && store.Status.EndsWith("preskočené: 0."),
             "Ladenie: načítanie celého súboru",
-            $"nastavené {set}, uložené {saved}, načítané {loaded}, tlmenie {damping.Value:F0} (má byť 3000), nezavesená hmotnosť {unsprung.Value:F0} (má byť 12), stav: {store.Status}");
+            $"predpoklad (12 kg s pôvodným tlmením odmietnuté) {premiseHolds}, nastavené {set}, uložené {saved}, načítané {loaded}, tlmenie {damping.Value:F0} (má byť 1500), nezavesená hmotnosť {unsprung.Value:F0} (má byť 12), stav: {store.Status}");
         store.ResetAll();
     }
 

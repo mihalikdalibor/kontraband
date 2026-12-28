@@ -38,6 +38,8 @@
     "soil.maxBerm": { "label": "najvyšší nános", "value": 0.12, "unit": "m", "estimate": "odhad" },
     "soil.slopeDry": { "label": "najstrmšia stena koľaje, suchá zem", "value": 3, "unit": "–", "estimate": "odhad" },
     "soil.slopeWet": { "label": "najstrmšia stena koľaje, mokrá zem", "value": 1.2, "unit": "–", "estimate": "odhad" },
+    "obstacle.wood": { "label": "priľnavosť dreva (pne, kmene)", "value": 0.45, "unit": "–", "estimate": "odhad, guma na mokrom dreve s machom; násobok trenia pneumatiky" },
+    "obstacle.stone": { "label": "priľnavosť kameňa", "value": 0.60, "unit": "–", "estimate": "odhad, guma na mokrom kameni; násobok trenia pneumatiky" },
     "tree.strength": { "label": "pevnosť dreva v ohybe", "value": 40, "unit": "MPa", "estimate": "odhad, čerstvé bukové drevo; pevnosť celého živého kmeňa je nižšia než pevnosť čistej vzorky" }
   }
 }

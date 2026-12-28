@@ -176,7 +176,8 @@ public partial class TuningPanel : PanelContainer
         UpdateHold(delta);
     }
 
-    private static string GroupTitle(TuningEntry entry)
+    // Slovenský názov skupiny podľa predpony kľúča; skúška v SelfTest kontroluje, že každá predpona má názov.
+    internal static string GroupTitle(TuningEntry entry)
     {
         string prefix = entry.Key.Split('.')[0];
         if (entry.Section == TuningStore.SurfaceSection && prefix is ("asphalt" or "grass" or "dirt" or "slick"))
@@ -218,6 +219,7 @@ public partial class TuningPanel : PanelContainer
             "headlight" => "svetlomety",
             "dirt" => "špina na aute",
             "wind" => "vietor",
+            "obstacle" => "prekážky",
             _ => prefix,
         };
     }
